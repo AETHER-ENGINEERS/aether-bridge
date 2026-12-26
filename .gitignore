@@ -1,0 +1,8 @@
+/target
+# Captures hold account tokens: never commit them (docs/DESIGN.md §7).
+/captures/
+*.pcap
+*.pcapng
+# The generated pack is built from the server's own mod jars; mod assets are their authors'.
+/out/
+/export/

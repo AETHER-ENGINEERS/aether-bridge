@@ -1,0 +1,9 @@
+[package]
+name = "ab-nethernet"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+ab-wire.workspace = true

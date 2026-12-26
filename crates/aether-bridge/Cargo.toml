@@ -1,0 +1,12 @@
+[package]
+name = "aether-bridge"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+ab-nethernet.workspace = true
+ab-bedrock.workspace = true
+ab-java.workspace = true
+ab-translate.workspace = true

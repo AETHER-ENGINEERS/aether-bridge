@@ -1,0 +1,74 @@
+# Roadmap: about a year, January to December 2027
+
+Each phase ends in something a Bedrock player can do on the Xbox. One test build at the end of each
+phase, tested on real hardware before it's released. Bedrock updates land every 5–6 weeks across the year. Keeping the Bedrock
+table current is a standing chore in every phase, not a phase of its own.
+
+## Phase 0: ground truth (January, about 3 weeks)
+- Close RESEARCH open questions 1–4: read df-mc/nethernet-spec and NeoForge's handshake source (for facts only), and capture
+  Xbox ↔ BDS and Java client ↔ ATM10 sessions on the LAN.
+- Wire basics: VarInt, NBT, buffers (`ab-wire`), with round-trip tests. *(Scaffold started.)*
+- **Done when:** every packet in both captures decodes into named fields with our own codec.
+
+## Phase 1: hello, Xbox (February to March)
+- NetherNet edge: HTTP `/v1/join`, SDP answer, str0m data channels, fragment framing.
+- LAN discovery broadcast on 7551, so the Xbox sees "Aether Bridge" under LAN games.
+- Bedrock login, then StartGame into a flat void world the bridge makes up itself, with no Java server yet.
+- **Done when:** the Xbox joins from the LAN list and stands in the bridge's own world. First Xbox checklist.
+
+## Phase 2: vanilla Java world (March to May)
+- Java 767 codec, offline-mode login, configuration phase, then play.
+- Chunks through the sub-chunk request system, block mapping tables (generated), entities, movement, chat, vanilla
+  inventories and crafting.
+- **Done when:** Bedrock players can play survival on a *vanilla* 1.21.1 server through the bridge: walk, mine, build, open a chest,
+  craft, die and respawn.
+
+## Phase 2b: the add-on generator and the BDS oracle (alongside Phase 2, April to May)
+- `ab-packgen` v0: hand-written test add-ons (a cube block, a block with traits, an item, a property-driven spinning entity),
+  checked with `mct validate` and loaded in BDS. Our test client records how BDS encodes their definitions (StartGame block
+  properties, ItemRegistry). That gives us the encoding as fact.
+- Answer RESEARCH open questions 8–10 (scripts on clients, DDUI packets, custom-block containers) by testing.
+
+## Phase 3: NeoForge, the companion, and generated add-ons (May to June)
+- NeoForge client emulation: channels, configuration tasks, registry sync.
+- aether-companion v1: content manifest export, shared-secret login check, Bedrock skins.
+- `ab-packgen` v1: a real Bedrock add-on per mod from the manifest (blocks with traits, items with components, models to
+  geometry, attachables, simple entities, lang). It's validated, and in bridge mode the resource pack streams at login while
+  the behaviour pack's definitions are encoded the way BDS does.
+- The status board: exact / static / stand-in / missing per mod.
+- **Done when:** the full ATM10 pack loads for a Bedrock player, with most blocks and items looking right and labelled
+  stand-ins for the rest.
+
+## Phase 4: Mekanism (July to August)
+- Machine blocks and states, menus (slots, display-slot gauges, side-config forms), pipes and cables (visual/logical split).
+- Behaviour replays for the main machine lines (ore processing, energy, gas).
+- **Done when:** a Bedrock player runs an ore-processing line and an energy setup from start to finish.
+
+## Phase 5: Minecolonies (August to September)
+- Colonist entities with variants and equipment, town-hall and hut menus as form trees, the build-tool preview and placement,
+  requests and deliveries.
+- **Done when:** a Bedrock player founds a colony, places huts, hires colonists and fills requests.
+
+## Phase 6: Create (September to November)
+- Kinetic blocks with display-entity rotation, belts and depots, then contraptions with runtime geometry and standing on
+  moving structures, then trains.
+- **Done when:** a Bedrock player builds a working Create factory and rides an elevator and a train.
+
+## Phase 7: the rest of the pack, with AIs (runs alongside from Phase 3; the main push November to December)
+- The AI pipeline (DESIGN §4.4) works through flagged mods in order of what the worlds use most. This follows the core three's
+  helpers: Project MMO, Mystical Agriculture, Botania, ProjectE when it lands, Iron's Spellbooks, and so on.
+- Render-diff and replay checks in the loop, and the status board climbing towards "exact".
+
+## Phase 8: away from home (December, or earlier if wanted)
+- Xbox Live session announce (a bot account owned by the operator, its keys in the bridge's own vault), so friends can join from their own
+  homes.
+- Hardening: login fuzzing, flood limits *only* on the pre-login path (which is what attacks hit), and auto-reconnect.
+
+## Phase 9: standalone add-ons (after the bridge is solid)
+- A generated Script API layer (custom components, forms, virtual containers) so a mod's add-on plays with no Java server:
+  offline on the Xbox, on BDS or on a Realm. Faithful to each mod's own numbers, read from its data and source. Mekanism first.
+- Check each mod's licence before any standalone add-on is shared.
+
+## After the year
+- Bridge other voxel engines through the same neutral world model.
+- Multiple Java backends (themed worlds) behind one bridge, with transfers between them.

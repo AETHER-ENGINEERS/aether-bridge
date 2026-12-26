@@ -1,0 +1,25 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/ab-wire",
+    "crates/ab-java",
+    "crates/ab-bedrock",
+    "crates/ab-nethernet",
+    "crates/ab-translate",
+    "crates/ab-packgen",
+    "crates/aether-bridge",
+]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+license-file = "LICENSE.md"
+publish = false
+
+[workspace.dependencies]
+ab-wire = { path = "crates/ab-wire" }
+ab-java = { path = "crates/ab-java" }
+ab-bedrock = { path = "crates/ab-bedrock" }
+ab-nethernet = { path = "crates/ab-nethernet" }
+ab-translate = { path = "crates/ab-translate" }
+ab-packgen = { path = "crates/ab-packgen" }

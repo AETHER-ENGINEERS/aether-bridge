@@ -1,0 +1,10 @@
+[package]
+name = "ab-translate"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+ab-java.workspace = true
+ab-bedrock.workspace = true
