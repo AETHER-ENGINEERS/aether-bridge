@@ -1,14 +1,14 @@
 # Aether Bridge: design
 
 A Java ↔ Bedrock bridge, written from scratch, under the AETHER-ENGINEERS licence. Its first job: let Bedrock players
-(Xbox Series X first) join modded 1.21.1 NeoForge servers (ATM10-sized packs), and see the modded content
+(Xbox Series X first, then PS5) join modded 1.21.1 NeoForge servers (ATM10-sized packs), and see the modded content
 *properly*. Create, Mekanism and Minecolonies come first. Facts and their sources are in [RESEARCH.md](RESEARCH.md); the plan
 over the year is in [ROADMAP.md](ROADMAP.md).
 
 ## 1. Shape
 
 ```
- Xbox / phone / PC (Bedrock 1.26.7x)
+ Xbox / PS5 / phone / PC (Bedrock 1.26.7x)
         │  NetherNet: HTTP signalling + WebRTC (DTLS/SCTP), LAN discovery on UDP 7551
         ▼
  ┌──────────────────────────── aether-bridge (Rust) ────────────────────────────┐
@@ -225,16 +225,21 @@ Farmer's Delight are MIT; others need checking.
 
 ## 5. Console joining
 
-An Xbox can't type a server address. In order of how much we own:
+Consoles can't type a server address: Xbox and PS5 are the targets, both joining a server hosted on the same local network.
+In order of how much we own:
 
 1. **LAN announce (ours, first).** The bridge broadcasts NetherNet LAN discovery on UDP 7551 on the home network, and answers
-   LAN signalling there. The Xbox then sees the world in its Friends tab under LAN games, with no accounts and no phone. This
-   works when the bridge and the Xbox share a LAN, which is the usual case for a family or LAN party. Format: RESEARCH open question 1.
+   LAN signalling there. The Xbox or PS5 then sees the world in its Friends tab under LAN games, with no accounts and no phone.
+   This works when the bridge and the console share a LAN, which is the usual case for a family or LAN party. Since 26.60
+   every console uses this same NetherNet mechanism, so one announcer serves both. Whether a PS5 joins exactly like the Xbox
+   is still to confirm on real hardware (RESEARCH §11, open question 14). The signalling answers over HTTP and over HTTPS,
+   since some consoles want HTTPS from 26.70. Format: RESEARCH open question 1.
 2. **Phone LAN relay.** Apps like BedrockTogether make a remote server look like LAN to the console. It's a fallback for
    playing away from home. Check 26.60 support first.
 3. **Xbox Live session (ours, later).** The bridge signs in as a bot Microsoft account the operator creates and owns
    (the token stays in the bridge's own vault, and only the operator handles it). It publishes a
-   joinable session, so friends of the bot see it in the Friends tab from anywhere. This is the most work and depends on
+   joinable session, so friends of the bot see it in the Friends tab from anywhere. PlayStation players sign in with a
+   Microsoft account for cross-play, so this reaches a PS5 too (RESEARCH §11). This is the most work and depends on
    Microsoft's terms (RESEARCH open question 7).
 
 ## 6. Language and stack
@@ -283,13 +288,13 @@ libraries. Everything that makes it a Minecraft bridge is ours.
 ## 7. Testing
 
 - **Unit tests:** every codec type round-trips. Packet tables check that IDs are unique per version.
-- **Golden captures:** record real sessions between the Xbox and a vanilla Bedrock dedicated server (Mojang's BDS, as a test
+- **Golden captures:** record real sessions between the Xbox (and the PS5) and a vanilla Bedrock dedicated server (Mojang's BDS, as a test
   target only), and between a Java client and our NeoForge server, on a local network. Decode every captured packet in CI and
   re-encode it to identical bytes. Captures stay local (they hold account tokens) and are never committed. Only scrubbed
   fixtures go in.
 - **Soak:** a headless Bedrock test client (ours, built from the same codec) logs in, walks, opens menus and places blocks
   through the bridge. It can run at low priority beside a game or a stream.
-- **On the Xbox:** a checklist per phase (`docs/XBOX-CHECKLIST.md` once Phase 1 starts). Join from LAN, walk 1,000 blocks,
+- **On the consoles:** a checklist per phase (`docs/CONSOLE-CHECKLIST.md` once Phase 1 starts), run on the Xbox and the PS5. Join from LAN, walk 1,000 blocks,
   place and break, open a chest, then the per-mod items. Players play-test when the operator says so. Logging is
   bridge-side only, with no captures from their sessions.
 - **Mods:** `mct validate`, the BDS oracle load, render diff and behaviour replay from §4.5, per mod and per version.

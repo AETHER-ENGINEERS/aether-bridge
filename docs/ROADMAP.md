@@ -1,12 +1,12 @@
 # Roadmap: about a year, January to December 2027
 
-Each phase ends in something a Bedrock player can do on the Xbox. One test build at the end of each
+Each phase ends in something a Bedrock player can do on the Xbox, and on the PS5 from Phase 1b. One test build at the end of each
 phase, tested on real hardware before it's released. Bedrock updates land every 5–6 weeks across the year. Keeping the Bedrock
 table current is a standing chore in every phase, not a phase of its own.
 
 ## Phase 0: ground truth (January, about 3 weeks)
 - Close RESEARCH open questions 1–4: read df-mc/nethernet-spec and NeoForge's handshake source (for facts only), and capture
-  Xbox ↔ BDS and Java client ↔ ATM10 sessions on the LAN.
+  Xbox ↔ BDS, PS5 ↔ BDS and Java client ↔ ATM10 sessions on the LAN.
 - Wire basics: VarInt, NBT, buffers (`ab-wire`), with round-trip tests. *(Scaffold started.)*
 - **Done when:** every packet in both captures decodes into named fields with our own codec.
 
@@ -14,7 +14,14 @@ table current is a standing chore in every phase, not a phase of its own.
 - NetherNet edge: HTTP `/v1/join`, SDP answer, str0m data channels, fragment framing.
 - LAN discovery broadcast on 7551, so the Xbox sees "Aether Bridge" under LAN games.
 - Bedrock login, then StartGame into a flat void world the bridge makes up itself, with no Java server yet.
-- **Done when:** the Xbox joins from the LAN list and stands in the bridge's own world. First Xbox checklist.
+- **Done when:** the Xbox joins from the LAN list and stands in the bridge's own world. First console checklist.
+
+## Phase 1b: hello, PS5 (March, alongside Phase 2)
+- The same LAN announce and NetherNet edge, tried from a PS5 on the same network. Capture its discovery and signalling
+  (HTTP or HTTPS) and fix any difference from the Xbox.
+- Check whether the LAN join asks for PlayStation Plus, and write the answer into the README.
+- **Done when:** the PS5 joins from the LAN list and stands in the bridge's own world. From here every console checklist runs
+  on both the Xbox and the PS5.
 
 ## Phase 2: vanilla Java world (March to May)
 - Java 767 codec, offline-mode login, configuration phase, then play.
@@ -61,7 +68,7 @@ table current is a standing chore in every phase, not a phase of its own.
 
 ## Phase 8: away from home (December, or earlier if wanted)
 - Xbox Live session announce (a bot account owned by the operator, its keys in the bridge's own vault), so friends can join from their own
-  homes.
+  homes, on Xbox or PS5.
 - Hardening: login fuzzing, flood limits *only* on the pre-login path (which is what attacks hit), and auto-reconnect.
 
 ## Phase 9: standalone add-ons (after the bridge is solid)

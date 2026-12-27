@@ -327,10 +327,42 @@ add-on methods have produced some rather faithful ports.
     and server-side access to mod-file resources. The NeoForge 1.21.1 docs index returned 404 to our fetcher, so those
     pages need direct URLs.
 
+## 11. PlayStation (PS5 and PS4) on a locally hosted server
+
+The target: a PS5 on the same home network joins a server the operator hosts there, next to the Xbox.
+
+- **No server address on consoles.** PlayStation Bedrock, like Xbox, can't add a server by IP. Joins go through the
+  Friends tab: LAN games, or a friend's joinable session ([Geyser wiki: Using Geyser with consoles](https://wiki.geysermc.org/geyser/using-geyser-with-consoles);
+  [Apex Hosting: joining a Bedrock server on PlayStation](https://apexminecrafthosting.com/guides/general/how-to-join-a-bedrock-edition-server-on-playstation/),
+  a host's guide).
+- **LAN discovery is the same mechanism on every console since 26.60.** The game finds LAN worlds by NetherNet broadcasts
+  on UDP 7551 and joins over WebRTC, signalled on the same port. Community projects that make a server show as a LAN game
+  treat PlayStation as the same path as Xbox:
+  - [SkryxDev/BedrockBridge](https://github.com/SkryxDev/BedrockBridge): Xbox works (tried on 26.71). PlayStation is "to be
+    tried", noted as the same LAN mechanism from 26.60. Switch is the same from 26.70.
+  - [FlowLabsWorks/NetherNetProxy](https://github.com/FlowLabsWorks/NetherNetProxy): aims at Xbox, PlayStation and Switch
+    through the LAN list (UDP 7551). Only Xbox and Windows PC have been tested. PlayStation and Switch are untested.
+  - **So:** no public source yet confirms a PlayStation joining a NetherNet LAN game made by a third-party server.
+    Everything points to it working the same way, and we verify it on a real PS5 (open question 14).
+- **HTTPS for signalling on 26.70.** NetherNetProxy's notes (as of 2026-12-12) say "some devices need HTTPS" from 26.70, and an
+  Xbox on 26.70 connects with HTTPS only. BedrockBridge reports a join without HTTPS working. This affects how the bridge
+  answers LAN signalling for every console, PS5 included: plan for both, and capture what each console asks for.
+- **Friend-join (Xbox Live session announce) covers PlayStation too.** Bedrock on PlayStation signs in with a Microsoft account
+  for cross-play, and the Friends tab's joinable sessions come from Xbox Live. [MCXboxBroadcast](https://github.com/MCXboxBroadcast/Broadcaster)
+  publishes a server as a session that the bot account's friends can join. Hosting guides say PlayStation players use it the
+  same way ([Geyser wiki](https://wiki.geysermc.org/geyser/using-geyser-with-consoles)). One community report says PlayStation players
+  reached the session but timed out on "connecting to external server" ([Geyser support thread on Answer Overflow](https://www.answeroverflow.com/m/1412584549375807611)).
+  Its README names no NetherNet or 26.60+ support. For a PS5 at home, the LAN announce is the main path. Friend-join is for
+  away from home.
+- **PlayStation Plus.** The PlayStation Store listing says "PS Plus required for online play" ([PlayStation Store: Minecraft](https://store.playstation.com/concept/212779)).
+  Older Mojang bug reports conflict on whether LAN play asks for it (one PS4 report of a PS Plus prompt on a local server;
+  [MCPE-169380](https://bugs-legacy.mojang.com/browse/MCPE-169380), which didn't load when checked). A Microsoft account sign-in is
+  needed for cross-play. **To verify** on the PS5: whether a LAN join to the bridge needs PS Plus.
+
 ## Open questions, in order
 
 1. The NetherNet LAN discovery format on UDP 7551, and the 26.70 reliable/ack signals. Read df-mc/nethernet-spec, then capture
-   from the Xbox.
+   from the Xbox and the PS5. Which consoles need HTTPS signalling on 26.70 (§11)?
 2. Whether NetherNet skips the Bedrock handshake and encryption: capture.
 3. The block-hash function and the sub-chunk palette layout: capture plus Mojang docs.
 4. NeoForge 1.21.1 handshake channels: NeoForge source.
@@ -343,3 +375,5 @@ add-on methods have produced some rather faithful ports.
 11. BDS licence terms for local use as a test oracle. Mojang Creator Tools' licence.
 12. Licences per mod (Create, Minecolonies and the rest) before any standalone add-on is shared.
 13. NeoForge: reading mod jar assets from a dedicated server; data maps, menus, capabilities.
+14. PS5: does it see and join the bridge's NetherNet LAN announce on UDP 7551 like the Xbox? HTTP or HTTPS signalling, and
+    does it ask for PS Plus? Capture from a real PS5 (§11).
