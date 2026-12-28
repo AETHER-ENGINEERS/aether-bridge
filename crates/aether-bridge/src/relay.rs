@@ -53,7 +53,13 @@ impl Bridge {
                 names.sort_by(|a, b| a.name.cmp(&b.name));
                 let mut item_names = items.missing.clone();
                 item_names.sort();
-                let pack = ab_packgen::generate(dir.as_ref(), &names, &item_names, "Aether Bridge content").map_err(|e| format!("generating the pack: {e}"))?;
+                let vanilla = bedrock_blocks.parent().and_then(ab_packgen::Vanilla::load);
+                if vanilla.is_none() {
+                    eprintln!("No Bedrock bedrock-blocks-rp.json / terrain_texture.json next to the block list: faces with vanilla textures stay blank.");
+                }
+                let pack = ab_packgen::generate(dir.as_ref(), &names, &item_names, "Aether Bridge content", vanilla.as_ref())
+                    .map_err(|e| format!("generating the pack: {e}"))?;
+                eprintln!("Vanilla textures used through Bedrock's own copies: {}.", pack.vanilla_textures);
                 let mut moved = 0;
                 let mut variants = 0;
                 for b in &pack.blocks {

@@ -61,7 +61,9 @@ If you build on a machine you're also playing or streaming on, run heavy builds 
 Mod content: set `AB_MODS_DIR` to the server's `mods/` folder and the bridge builds a Bedrock resource pack from the mods'
 own block models and textures at start, sends it to each Bedrock player, and defines a Bedrock block for each mod block
 (textured full cubes for now). The pack holds the mods' textures, so it's built on your machine and never published;
-`AB_OUT_DIR` saves a copy (`aether-bridge-content.mcpack`) to look at.
+`AB_OUT_DIR` saves a copy (`aether-bridge-content.mcpack`) to look at. Faces that use vanilla Java textures point at the
+client's own Bedrock textures by path: put Mojang's `resource_pack/blocks.json` (as `bedrock-blocks-rp.json`) and
+`resource_pack/textures/terrain_texture.json` from Mojang/bedrock-samples next to `mojang-blocks.json`.
 
 AutoModpack: the bridge answers AutoModpack's login check (its handshake, and "nothing to install"), so a server with
 `requireAutoModpackOnClient: true` keeps that setting for Java players and still lets Bedrock players in.

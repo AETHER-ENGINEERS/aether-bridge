@@ -63,6 +63,8 @@ pub struct Pack {
     pub zip: Vec<u8>,
     pub blocks: Vec<CustomBlock>,
     pub textures: usize,
+    /// Texture keys that point at Bedrock's own vanilla textures.
+    pub vanilla_textures: usize,
     pub without_model: Vec<String>,
 }
 
@@ -339,13 +341,75 @@ fn display_name(name: &str) -> String {
     }).collect::<Vec<_>>().join(" ")
 }
 
+/// Bedrock's own vanilla textures, by path, for faces that use a vanilla Java texture. From
+/// Mojang's Bedrock resource pack `blocks.json` and `textures/terrain_texture.json` (local copies;
+/// nothing of Mojang's goes in the generated pack, only the paths, which every client has).
+pub struct Vanilla {
+    blocks: Value,
+    terrain: Map<String, Value>,
+}
+
+fn json_with_comments(p: &Path) -> Option<Value> {
+    let t = std::fs::read_to_string(p).ok()?;
+    let cleaned: String = t.lines().map(|l| match l.find("//") {
+        Some(i) if !l[..i].contains('"') || l[..i].matches('"').count() % 2 == 0 => &l[..i],
+        _ => l,
+    }).collect::<Vec<_>>().join("\n");
+    serde_json::from_str(&cleaned).ok()
+}
+
+impl Vanilla {
+    pub fn load(dir: &Path) -> Option<Vanilla> {
+        let blocks = json_with_comments(&dir.join("bedrock-blocks-rp.json"))?;
+        let terrain = json_with_comments(&dir.join("terrain_texture.json"))?.get("texture_data")?.as_object()?.clone();
+        Some(Vanilla { blocks, terrain })
+    }
+
+    fn key_path(&self, key: &str) -> Option<String> {
+        let t = &self.terrain.get(key)?["textures"];
+        let first = match t {
+            Value::Array(a) => a.first()?,
+            v => v,
+        };
+        match first {
+            Value::String(s) => Some(s.clone()),
+            o => o.get("path")?.as_str().map(String::from),
+        }
+    }
+
+    /// The Bedrock texture path for a Java vanilla texture such as `minecraft:block/oak_log_top`.
+    pub fn path(&self, java_texture: &str) -> Option<String> {
+        let (ns, path) = split_id(java_texture);
+        if ns != "minecraft" {
+            return None;
+        }
+        let n = path.strip_prefix("block/")?;
+        let (base, face) = [("_top", "up"), ("_bottom", "down"), ("_side", "side"), ("_end", "up")]
+            .iter()
+            .find_map(|(suf, f)| n.strip_suffix(suf).map(|b| (b, *f)))
+            .unwrap_or((n, "side"));
+        for (block, face) in [(n, "side"), (base, face)] {
+            let Some(t) = self.blocks.get(block).map(|b| &b["textures"]) else { continue };
+            let key = match t {
+                Value::String(s) => Some(s.clone()),
+                Value::Object(m) => m.get(face).or_else(|| m.get("side")).or_else(|| m.values().next()).and_then(Value::as_str).map(String::from),
+                _ => None,
+            };
+            if let Some(p) = key.and_then(|k| self.key_path(&k)) {
+                return Some(p);
+            }
+        }
+        self.key_path(n)
+    }
+}
+
 /// A mod block to generate: its Java name and every Java state (ID and properties).
 pub struct ModBlock {
     pub name: String,
     pub states: Vec<(u32, Map<String, Value>)>,
 }
 
-pub fn generate(mods_dir: &Path, mod_blocks: &[ModBlock], mod_items: &[String], pack_name: &str) -> std::io::Result<Pack> {
+pub fn generate(mods_dir: &Path, mod_blocks: &[ModBlock], mod_items: &[String], pack_name: &str, vanilla: Option<&Vanilla>) -> std::io::Result<Pack> {
     let jars = Jars::open(mods_dir)?;
     let mut textures: BTreeMap<String, String> = BTreeMap::new(); // key → texture id (ns:block/x)
     let mut geometries: BTreeMap<String, Value> = BTreeMap::new(); // file name → geometry JSON
@@ -468,9 +532,17 @@ pub fn generate(mods_dir: &Path, mod_blocks: &[ModBlock], mod_items: &[String], 
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
     let mut written = 0;
+    let mut vanilla_faces = 0;
     for (key, tid) in &textures {
         let (ns, path) = split_id(tid);
-        let Some(png) = jars.read(&format!("assets/{ns}/textures/{path}.png")) else { continue };
+        let Some(png) = jars.read(&format!("assets/{ns}/textures/{path}.png")) else {
+            // A vanilla texture: point at Bedrock's own copy instead.
+            if let Some(p) = vanilla.and_then(|v| v.path(tid)) {
+                terrain.insert(key.clone(), json!({"textures": p}));
+                vanilla_faces += 1;
+            }
+            continue;
+        };
         let file = format!("textures/blocks/{key}.png");
         zip.start_file(&file, opts).map_err(std::io::Error::other)?;
         zip.write_all(&first_frame(&png))?;
@@ -507,7 +579,7 @@ pub fn generate(mods_dir: &Path, mod_blocks: &[ModBlock], mod_items: &[String], 
     blocks.retain(|b| !b.faces.is_empty() && b.variants.iter().all(|v| !v.materials.is_empty()));
     let have_items: std::collections::HashSet<String> = item_atlas["texture_data"].as_object().unwrap().keys().cloned().collect();
     items.retain(|i| have_items.contains(&i.icon));
-    Ok(Pack { items, uuid, version, zip, blocks, textures: written, without_model })
+    Ok(Pack { items, uuid, version, zip, blocks, textures: written, vanilla_textures: vanilla_faces, without_model })
 }
 
 #[cfg(test)]
