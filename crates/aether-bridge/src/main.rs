@@ -17,6 +17,7 @@ mod inventory;
 mod java;
 mod listen;
 mod probe;
+mod recipes;
 mod relay;
 mod serve;
 mod session;

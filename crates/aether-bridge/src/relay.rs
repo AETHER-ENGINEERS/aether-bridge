@@ -36,6 +36,8 @@ pub struct Bridge {
     /// Java menu type ID → name.
     pub menus: Vec<String>,
     pub sounds: crate::sounds::SoundTable,
+    /// The CraftingData packet, built once.
+    pub crafting: Value,
 }
 
 impl Bridge {
@@ -116,6 +118,8 @@ impl Bridge {
             .and_then(|c| c["id"].as_i64())
             .ok_or("the export has no minecraft:custom_data component type: update the companion")? as i32;
         let biome_table = ab_translate::biomes::BiomeTable::build(&export.join("biomes.json"), &bedrock_blocks.with_file_name("mojang-biomes.json"))?;
+        let (crafting, n) = crate::recipes::crafting_data(&read("crafting_recipes.json").unwrap_or(Value::Null), &items);
+        eprintln!("Crafting: {n} recipes for Bedrock's grids.");
         let docs = std::env::var("AB_PROTOCOL_DOCS").unwrap_or_default();
         let sounds = crate::sounds::SoundTable::load(export, docs.as_ref());
         let mut menus = Vec::new();
@@ -126,7 +130,7 @@ impl Bridge {
             }
             menus[id as usize] = n.to_string();
         }
-        Ok(Bridge { java, blocks, block_states, biomes, dims, keys: crate::auth::Keys::load(), entities, items, biome_table, custom_data_type, generated, menus, sounds })
+        Ok(Bridge { java, blocks, block_states, biomes, dims, keys: crate::auth::Keys::load(), entities, items, biome_table, custom_data_type, generated, menus, sounds, crafting })
     }
 }
 

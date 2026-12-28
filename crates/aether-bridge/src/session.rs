@@ -315,6 +315,8 @@ fn start_game(ss: &mut Session) {
             eprintln!("{}: on the Java server at {:.1} {:.1} {:.1}.", ss.who, info.pos.0, info.pos.1, info.pos.2);
             let items = crate::inventory::registry(&ss.bridge.as_ref().unwrap().items);
             start_game_packets(ss, (info.pos.0 as f32, info.pos.1 as f32 + 1.62, info.pos.2 as f32), (info.pitch, info.yaw), info.game_type, info.dimension, items);
+            let crafting = ss.bridge.as_ref().unwrap().crafting.clone();
+            ss.send(&[("CraftingData", crafting)]);
             ss.relay = Some(relay);
         }
         None => {

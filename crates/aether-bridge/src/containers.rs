@@ -481,6 +481,14 @@ impl Containers {
                         click(2, 0, 1);
                         break;
                     }
+                    12 if self.open.is_none() => {
+                        // The inventory's 2×2 grid: the items are already in Java's grid (the
+                        // client's place actions); take the server's result, once per craft.
+                        for _ in 0..a.times.max(1) {
+                            click(0, 0, 0);
+                        }
+                        break;
+                    }
                     12 if self.open.as_ref().map(|o| o.ui == Ui::Merchant).unwrap_or(false) => {
                         // A trade: choose it, then take the result into the inventory, once per craft.
                         let mut w = Writer::new();

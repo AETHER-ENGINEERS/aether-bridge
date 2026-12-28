@@ -208,7 +208,8 @@ pub fn run(host: Option<String>) {
                             }
                             _ => {}
                         }
-                        println!("   <- {name} ({} bytes)", p.payload.len());
+                        let ok = if s.decode(&name, &p.payload).is_ok() { "" } else { "  (DOES NOT DECODE)" };
+                        println!("   <- {name} ({} bytes){ok}", p.payload.len());
                     }
                 }
                 _ => {}

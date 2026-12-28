@@ -110,6 +110,14 @@ impl Schemas {
         Ok(Value::Object(out))
     }
 
+    /// The constant first field of an object alternative (its discriminator) and its value.
+    fn discriminator(&self, alt: &Value) -> Option<(Value, Value)> {
+        let (_, first) = fields(alt).into_iter().next()?;
+        let first = self.resolve(&first).ok()?;
+        let c = first.get("const")?.clone();
+        Some((first, c))
+    }
+
     fn packet_schema(&self, packet: &str) -> Result<Value> {
         self.resolve(&json!({"$ref": format!("./{packet}Packet.json")}))
     }
@@ -139,6 +147,27 @@ impl Schemas {
         let typ = s(&n, "type");
         let opts = options(&n);
         if let Some(alts) = n.get("oneOf").and_then(Value::as_array) {
+            // Alternatives that start with a constant field carry their own discriminator: read it
+            // in place and pick the alternative whose constant it is.
+            let resolved: Vec<Value> = alts.iter().map(|a| self.resolve(a)).collect::<Result<_>>()?;
+            if resolved.iter().all(|a| self.discriminator(a).is_some()) {
+                let at = r.i;
+                for (idx, alt) in resolved.iter().enumerate() {
+                    let (field, want) = self.discriminator(alt).unwrap();
+                    let mut probe = Rd { b: r.b, i: at };
+                    let got = self.dec(&field, &mut probe)?;
+                    let same = match (got.as_str(), want.as_str()) {
+                        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+                        _ => got == want,
+                    };
+                    if same || int_value(&field, &got).ok() == int_value(&field, &want).ok() {
+                        r.i = at;
+                        let value = self.dec(alt, r)?;
+                        return Ok(json!({"variant": idx, "value": value}));
+                    }
+                }
+                return Err(SchemaError::BadValue("no oneOf alternative matches its discriminator".into()));
+            }
             let idx = r.varuint()? as usize;
             let alt = alts.get(idx).ok_or_else(|| SchemaError::BadValue(format!("oneOf index {idx}")))?;
             let alt = self.resolve(alt)?;
@@ -201,8 +230,11 @@ impl Schemas {
         if let Some(alts) = n.get("oneOf").and_then(Value::as_array) {
             let idx = v.get("variant").and_then(Value::as_u64).unwrap_or(0) as usize;
             let alt = alts.get(idx).ok_or_else(|| SchemaError::BadValue(format!("oneOf index {idx}")))?;
-            put_varuint(out, idx as u64);
             let alt = self.resolve(alt)?;
+            // An alternative with a constant first field is its own discriminator: no index.
+            if self.discriminator(&alt).is_none() {
+                put_varuint(out, idx as u64);
+            }
             if s(&alt, "type") != "null" {
                 self.enc(&alt, v.get("value").unwrap_or(&Value::Null), out)?;
             }
@@ -369,7 +401,7 @@ fn int_value(n: &Value, v: &Value) -> Result<i128> {
         let names = n.get("enum").and_then(Value::as_array);
         let values = n.get("x-enum-binary-value").and_then(Value::as_array);
         if let (Some(names), Some(values)) = (names, values) {
-            if let Some(i) = names.iter().position(|x| x.as_str() == Some(name)) {
+            if let Some(i) = names.iter().position(|x| x.as_str().map(|x| x.eq_ignore_ascii_case(name)).unwrap_or(false)) {
                 return Ok(values[i].as_i64().unwrap_or(0) as i128);
             }
         }
@@ -605,5 +637,26 @@ mod auth_input_tests {
         let back = s.decode("PlayerAuthInput", &b).unwrap();
         assert_eq!(back["Player Block Actions"][0]["Player Action Type"], "StartDestroyBlock");
         assert_eq!(back["Player Block Actions"][0]["Position"]["Y"], 69);
+    }
+}
+
+#[cfg(test)]
+mod discriminator_tests {
+    use super::*;
+
+    /// A DataItem entry is `varuint key | type byte | value`: the payload's constant type field is
+    /// the discriminator, with no separate oneOf index.
+    #[test]
+    fn data_item_entry_bytes() {
+        let Ok(d) = std::env::var("AB_PROTOCOL_DOCS") else { return };
+        let s = Schemas::open(d).unwrap();
+        let v = json!({"Target Runtime ID": {"Actor Runtime ID": 5}, "Actor Data": {"Data": [
+            {"ID": 4, "Payload": {"variant": 4, "value": {"Value": "Hi"}}},
+        ]}});
+        let b = s.encode("SetActorData", &v).unwrap();
+        // runtime 5, one entry: key 4, type 4 (string), "Hi"
+        assert_eq!(&b[..6], &[5, 1, 4, 4, 2, b'H']);
+        let back = s.decode("SetActorData", &b).unwrap();
+        assert_eq!(back["Actor Data"]["Data"][0]["Payload"]["value"]["Value"], "Hi");
     }
 }

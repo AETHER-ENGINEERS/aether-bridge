@@ -37,6 +37,7 @@ final class Export {
             Files.writeString(dir.resolve("data_component_types.json"), GSON.toJson(ids(BuiltInRegistries.DATA_COMPONENT_TYPE)));
             Files.writeString(dir.resolve("menu_types.json"), GSON.toJson(ids(BuiltInRegistries.MENU)));
             Files.writeString(dir.resolve("sound_events.json"), GSON.toJson(ids(BuiltInRegistries.SOUND_EVENT)));
+            Files.writeString(dir.resolve("crafting_recipes.json"), GSON.toJson(recipes(server)));
             Files.writeString(dir.resolve("particle_types.json"), GSON.toJson(ids(BuiltInRegistries.PARTICLE_TYPE)));
             var access = server.registryAccess();
             Files.writeString(dir.resolve("biomes.json"), GSON.toJson(ids(access.registryOrThrow(Registries.BIOME))));
@@ -55,6 +56,39 @@ final class Export {
         } catch (Exception e) {
             AetherCompanion.LOG.error("Aether Companion couldn't write its export", e);
         }
+    }
+
+    /** Shaped and shapeless crafting recipes: item IDs each ingredient accepts, and the result. */
+    private static JsonArray recipes(MinecraftServer server) {
+        JsonArray out = new JsonArray();
+        var access = server.registryAccess();
+        for (var holder : server.getRecipeManager().getAllRecipesFor(net.minecraft.world.item.crafting.RecipeType.CRAFTING)) {
+            var r = holder.value();
+            JsonObject o = new JsonObject();
+            if (r instanceof net.minecraft.world.item.crafting.ShapedRecipe s) {
+                o.addProperty("type", "shaped");
+                o.addProperty("width", s.getWidth());
+                o.addProperty("height", s.getHeight());
+            } else if (r instanceof net.minecraft.world.item.crafting.ShapelessRecipe) {
+                o.addProperty("type", "shapeless");
+            } else {
+                continue; // special recipes (fireworks, banners, …) are worked out by the server
+            }
+            var result = r.getResultItem(access);
+            if (result.isEmpty()) continue;
+            o.addProperty("id", holder.id().toString());
+            JsonArray ings = new JsonArray();
+            for (var ing : r.getIngredients()) {
+                JsonArray alts = new JsonArray();
+                for (var st : ing.getItems()) alts.add(BuiltInRegistries.ITEM.getId(st.getItem()));
+                ings.add(alts);
+            }
+            o.add("ingredients", ings);
+            o.addProperty("result", BuiltInRegistries.ITEM.getId(result.getItem()));
+            o.addProperty("count", result.getCount());
+            out.add(o);
+        }
+        return out;
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
