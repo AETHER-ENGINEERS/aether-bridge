@@ -19,15 +19,32 @@ use std::path::{Path, PathBuf};
 
 pub const FACES: [&str; 6] = ["north", "south", "east", "west", "up", "down"];
 
+/// One look of a custom block: a model with its rotation.
+#[derive(Debug, Clone)]
+pub struct Variant {
+    /// Geometry identifier: `minecraft:geometry.full_block` or a generated one in the pack.
+    pub geometry: String,
+    /// Material instance name → texture key. For full blocks the names are faces (and `*`); for
+    /// generated geometry they're texture keys the geometry's faces name.
+    pub materials: BTreeMap<String, String>,
+    /// `opaque`, `alpha_test` or `blend`.
+    pub render_method: &'static str,
+    /// Java's variant rotation in degrees (x, y).
+    pub rotation: (i32, i32),
+    /// Collision and selection box in block units 0..16: (min, max).
+    pub bounds: ([f32; 3], [f32; 3]),
+}
+
 /// One generated custom block.
 #[derive(Debug, Clone)]
 pub struct CustomBlock {
     /// Java and Bedrock identifier (the same, e.g. `mekanism:block_steel`).
     pub name: String,
-    /// Texture key in `terrain_texture.json` per face.
+    pub variants: Vec<Variant>,
+    /// Java state ID → variant index.
+    pub states: HashMap<u32, usize>,
+    /// Texture key in `terrain_texture.json` per face of the first variant (kept for item icons).
     pub faces: BTreeMap<String, String>,
-    /// `opaque`, `alpha_test` or `blend`.
-    pub render_method: &'static str,
 }
 
 /// One generated custom item.
@@ -98,24 +115,17 @@ fn split_id(id: &str) -> (&str, &str) {
     id.split_once(':').unwrap_or(("minecraft", id))
 }
 
-/// The first model a blockstate file names.
-fn first_model(bs: &Value) -> Option<String> {
-    let pick = |v: &Value| -> Option<String> {
-        match v {
-            Value::Array(a) => a.first()?.get("model")?.as_str().map(String::from),
-            o => o.get("model")?.as_str().map(String::from),
-        }
-    };
-    if let Some(vars) = bs.get("variants").and_then(Value::as_object) {
-        return vars.values().find_map(pick);
-    }
-    bs.get("multipart")?.as_array()?.iter().find_map(|part| pick(part.get("apply")?))
-}
-
 /// Follow a model's parents, merging textures and noting the render type.
 fn resolve_model(jars: &Jars, model: &str) -> (Map<String, Value>, Option<String>) {
+    let (t, r, _) = resolve_full(jars, model);
+    (t, r)
+}
+
+/// Like [`resolve_model`], also returning the first `elements` list in the chain (the shape).
+fn resolve_full(jars: &Jars, model: &str) -> (Map<String, Value>, Option<String>, Option<Vec<Value>>) {
     let mut textures = Map::new();
     let mut render_type = None;
+    let mut elements = None;
     let mut current = Some(model.to_string());
     for _ in 0..16 {
         let Some(m) = current.take() else { break };
@@ -129,9 +139,113 @@ fn resolve_model(jars: &Jars, model: &str) -> (Map<String, Value>, Option<String
         if render_type.is_none() {
             render_type = j.get("render_type").and_then(Value::as_str).map(String::from);
         }
+        if elements.is_none() {
+            elements = j.get("elements").and_then(Value::as_array).cloned();
+        }
         current = j.get("parent").and_then(Value::as_str).map(String::from);
     }
-    (textures, render_type)
+    (textures, render_type, elements)
+}
+
+/// A blockstate's variants: (property conditions, model, x, y). Multipart: the first part only.
+fn variants(bs: &Value) -> Vec<(Vec<(String, String)>, String, i32, i32)> {
+    let one = |v: &Value| -> Option<(String, i32, i32)> {
+        let v = match v {
+            Value::Array(a) => a.first()?,
+            o => o,
+        };
+        Some((v.get("model")?.as_str()?.to_string(), v["x"].as_i64().unwrap_or(0) as i32, v["y"].as_i64().unwrap_or(0) as i32))
+    };
+    let mut out = Vec::new();
+    if let Some(vars) = bs.get("variants").and_then(Value::as_object) {
+        for (key, v) in vars {
+            let conds = key
+                .split(',')
+                .filter(|s| !s.is_empty())
+                .filter_map(|kv| kv.split_once('=').map(|(a, b)| (a.to_string(), b.to_string())))
+                .collect();
+            if let Some((m, x, y)) = one(v) {
+                out.push((conds, m, x, y));
+            }
+        }
+    } else if let Some(part) = bs.get("multipart").and_then(Value::as_array).and_then(|a| a.first()) {
+        if let Some((m, x, y)) = part.get("apply").and_then(one) {
+            out.push((Vec::new(), m, x, y));
+        }
+    }
+    out
+}
+
+fn f3(v: &Value) -> [f32; 3] {
+    let g = |i: usize| v.get(i).and_then(Value::as_f64).unwrap_or(0.0) as f32;
+    [g(0), g(1), g(2)]
+}
+
+/// Bedrock geometry for a Java model's elements. Bedrock block geometry is centred on x and z and
+/// mirrored on x, so a Java box from..to becomes origin (8 − to.x, from.y, from.z − 8). East and
+/// west faces swap with the mirror. Returns the geometry JSON and the material names it uses.
+fn geometry(id: &str, elements: &[Value], textures: &Map<String, Value>) -> (Value, BTreeMap<String, String>) {
+    let mut materials = BTreeMap::new();
+    let mut cubes = Vec::new();
+    for e in elements {
+        let (from, to) = (f3(&e["from"]), f3(&e["to"]));
+        let origin = [8.0 - to[0], from[1], from[2] - 8.0];
+        let size = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+        let mut uv = Map::new();
+        for (java_face, bedrock_face) in [("north", "north"), ("south", "south"), ("east", "west"), ("west", "east"), ("up", "up"), ("down", "down")] {
+            let Some(face) = e.get("faces").and_then(|f| f.get(java_face)) else { continue };
+            let tex = face.get("texture").and_then(Value::as_str).map(|t| t.trim_start_matches('#').to_string());
+            let Some(tex_id) = tex.and_then(|t| lookup(textures, &t).or_else(|| (t.contains(':') || t.contains('/')).then_some(t))) else { continue };
+            let key = texture_key(&tex_id);
+            materials.insert(key.clone(), key.clone());
+            let u = face.get("uv").and_then(Value::as_array).map(|a| a.iter().map(|x| x.as_f64().unwrap_or(0.0) as f32).collect::<Vec<_>>());
+            let [u1, v1, u2, v2] = match u.as_deref() {
+                Some([a, b, c, d]) => [*a, *b, *c, *d],
+                _ => match java_face {
+                    "up" | "down" => [from[0], from[2], to[0], to[2]],
+                    "north" | "south" => [from[0], 16.0 - to[1], to[0], 16.0 - from[1]],
+                    _ => [from[2], 16.0 - to[1], to[2], 16.0 - from[1]],
+                },
+            };
+            uv.insert(bedrock_face.into(), json!({"uv": [u1, v1], "uv_size": [u2 - u1, v2 - v1], "material_instance": key}));
+        }
+        let mut cube = json!({"origin": origin, "size": size, "uv": uv});
+        if let Some(r) = e.get("rotation") {
+            let angle = r["angle"].as_f64().unwrap_or(0.0) as f32;
+            let o = f3(&r["origin"]);
+            let rot = match r["axis"].as_str() {
+                Some("x") => [angle, 0.0, 0.0],
+                Some("y") => [0.0, -angle, 0.0],
+                _ => [0.0, 0.0, -angle],
+            };
+            cube["rotation"] = json!(rot);
+            cube["pivot"] = json!([8.0 - o[0], o[1], o[2] - 8.0]);
+        }
+        cubes.push(cube);
+    }
+    let g = json!({
+        "format_version": "1.12.0",
+        "minecraft:geometry": [{
+            "description": {"identifier": id, "texture_width": 16, "texture_height": 16},
+            "bones": [{"name": "root", "pivot": [0, 0, 0], "cubes": cubes}],
+        }],
+    });
+    (g, materials)
+}
+
+/// The box around every element (0..16), or the full block when there are none.
+fn bounds(elements: Option<&[Value]>) -> ([f32; 3], [f32; 3]) {
+    let Some(es) = elements.filter(|e| !e.is_empty()) else { return ([0.0; 3], [16.0; 3]) };
+    let mut lo = [16.0f32; 3];
+    let mut hi = [0.0f32; 3];
+    for e in es {
+        let (f, t) = (f3(&e["from"]), f3(&e["to"]));
+        for i in 0..3 {
+            lo[i] = lo[i].min(f[i].min(t[i])).clamp(0.0, 16.0);
+            hi[i] = hi[i].max(f[i].max(t[i])).clamp(0.0, 16.0);
+        }
+    }
+    (lo, hi)
 }
 
 fn lookup(textures: &Map<String, Value>, key: &str) -> Option<String> {
@@ -225,37 +339,111 @@ fn display_name(name: &str) -> String {
     }).collect::<Vec<_>>().join(" ")
 }
 
-pub fn generate(mods_dir: &Path, mod_blocks: &[String], mod_items: &[String], pack_name: &str) -> std::io::Result<Pack> {
+/// A mod block to generate: its Java name and every Java state (ID and properties).
+pub struct ModBlock {
+    pub name: String,
+    pub states: Vec<(u32, Map<String, Value>)>,
+}
+
+pub fn generate(mods_dir: &Path, mod_blocks: &[ModBlock], mod_items: &[String], pack_name: &str) -> std::io::Result<Pack> {
     let jars = Jars::open(mods_dir)?;
     let mut textures: BTreeMap<String, String> = BTreeMap::new(); // key → texture id (ns:block/x)
+    let mut geometries: BTreeMap<String, Value> = BTreeMap::new(); // file name → geometry JSON
     let mut blocks = Vec::new();
     let mut without_model = Vec::new();
-    for name in mod_blocks {
+    for mb in mod_blocks {
+        let name = &mb.name;
         let (ns, path) = split_id(name);
-        let model = jars.json(&format!("assets/{ns}/blockstates/{path}.json")).and_then(|bs| first_model(&bs));
-        let Some(model) = model else {
+        let Some(bs) = jars.json(&format!("assets/{ns}/blockstates/{path}.json")) else {
             without_model.push(name.clone());
             continue;
         };
-        let (tex, render_type) = resolve_model(&jars, &model);
-        let mut faces = BTreeMap::new();
-        for f in FACES {
-            if let Some(t) = face_texture(&tex, f) {
-                let key = texture_key(&t);
-                textures.insert(key.clone(), t);
-                faces.insert(f.to_string(), key);
+        let vars = variants(&bs);
+        if vars.is_empty() {
+            without_model.push(name.clone());
+            continue;
+        }
+        // Distinct looks (model + rotation), and which one each Java state wears.
+        let mut looks: Vec<(String, i32, i32)> = Vec::new();
+        let mut states = HashMap::new();
+        for (id, props) in &mb.states {
+            let hit = vars.iter().find(|(conds, ..)| conds.iter().all(|(k, v)| props.get(k).and_then(Value::as_str) == Some(v.as_str()))).unwrap_or(&vars[0]);
+            let look = (hit.1.clone(), hit.2, hit.3);
+            let i = looks.iter().position(|l| *l == look).unwrap_or_else(|| {
+                looks.push(look);
+                looks.len() - 1
+            });
+            states.insert(*id, i);
+        }
+        let mut variants_out = Vec::new();
+        let mut first_faces = BTreeMap::new();
+        for (vi, (model, x, y)) in looks.iter().enumerate() {
+            let (tex, render_type, elements) = resolve_full(&jars, model);
+            let render_method = match render_type.as_deref() {
+                Some(r) if r.ends_with("translucent") => "blend",
+                Some(r) if r.contains("cutout") => "alpha_test",
+                _ => "opaque",
+            };
+            let mut faces = BTreeMap::new();
+            for f in FACES {
+                if let Some(t) = face_texture(&tex, f) {
+                    let key = texture_key(&t);
+                    textures.insert(key.clone(), t);
+                    faces.insert(f.to_string(), key);
+                }
             }
+            let full = elements.as_ref().map(|e| {
+                e.len() == 1 && f3(&e[0]["from"]) == [0.0; 3] && f3(&e[0]["to"]) == [16.0; 3] && e[0].get("rotation").is_none()
+            });
+            let (geometry_id, materials) = match (&elements, full) {
+                (Some(es), Some(false)) if !es.is_empty() => {
+                    let gid = format!("geometry.{}", texture_key(&format!("{name}_{vi}")));
+                    let (g, mats) = geometry(&gid, es, &tex);
+                    for e in es {
+                        for f in e.get("faces").and_then(Value::as_object).into_iter().flat_map(|m| m.values()) {
+                            if let Some(t) = f.get("texture").and_then(Value::as_str) {
+                                let t = t.trim_start_matches('#');
+                                if let Some(id) = lookup(&tex, t).or_else(|| (t.contains(':') || t.contains('/')).then(|| t.to_string())) {
+                                    textures.insert(texture_key(&id), id);
+                                }
+                            }
+                        }
+                    }
+                    geometries.insert(format!("{}.geo.json", texture_key(&format!("{name}_{vi}"))), g);
+                    (gid, mats)
+                }
+                _ => {
+                    let mut m = BTreeMap::new();
+                    if let Some(any) = faces.get("north").or_else(|| faces.values().next()) {
+                        m.insert("*".to_string(), any.clone());
+                    }
+                    for (f, k) in &faces {
+                        if Some(k) != m.get("*") {
+                            m.insert(f.clone(), k.clone());
+                        }
+                    }
+                    ("minecraft:geometry.full_block".to_string(), m)
+                }
+            };
+            if vi == 0 {
+                first_faces = faces.clone();
+            }
+            if materials.is_empty() {
+                continue;
+            }
+            variants_out.push(Variant {
+                geometry: geometry_id,
+                materials,
+                render_method,
+                rotation: (*x, *y),
+                bounds: bounds(elements.as_deref()),
+            });
         }
-        if faces.is_empty() {
+        if variants_out.len() != looks.len() || first_faces.is_empty() {
             without_model.push(name.clone());
             continue;
         }
-        let render_method = match render_type.as_deref() {
-            Some(r) if r.ends_with("translucent") => "blend",
-            Some(r) if r.contains("cutout") => "alpha_test",
-            _ => "opaque",
-        };
-        blocks.push(CustomBlock { name: name.clone(), faces, render_method });
+        blocks.push(CustomBlock { name: name.clone(), variants: variants_out, states, faces: first_faces });
     }
 
     let mut item_textures: BTreeMap<String, String> = BTreeMap::new();
@@ -299,6 +487,10 @@ pub fn generate(mods_dir: &Path, mod_blocks: &[String], mod_items: &[String], pa
         item_data.insert(key.clone(), json!({"textures": format!("textures/items/{key}")}));
     }
     let item_atlas = json!({"resource_pack_name": pack_name, "texture_name": "atlas.items", "texture_data": item_data});
+    for (file, g) in &geometries {
+        zip.start_file(format!("models/blocks/{file}"), opts).map_err(std::io::Error::other)?;
+        zip.write_all(serde_json::to_string(g).unwrap().as_bytes())?;
+    }
     for (file, v) in [("manifest.json", &manifest), ("textures/terrain_texture.json", &terrain), ("textures/item_texture.json", &item_atlas)] {
         zip.start_file(file, opts).map_err(std::io::Error::other)?;
         zip.write_all(serde_json::to_string_pretty(v).unwrap().as_bytes())?;
@@ -308,8 +500,11 @@ pub fn generate(mods_dir: &Path, mod_blocks: &[String], mod_items: &[String], pa
     let have: std::collections::HashSet<String> = terrain["texture_data"].as_object().unwrap().keys().cloned().collect();
     for b in &mut blocks {
         b.faces.retain(|_, k| have.contains(k));
+        for v in &mut b.variants {
+            v.materials.retain(|_, k| have.contains(k));
+        }
     }
-    blocks.retain(|b| !b.faces.is_empty());
+    blocks.retain(|b| !b.faces.is_empty() && b.variants.iter().all(|v| !v.materials.is_empty()));
     let have_items: std::collections::HashSet<String> = item_atlas["texture_data"].as_object().unwrap().keys().cloned().collect();
     items.retain(|i| have_items.contains(&i.icon));
     Ok(Pack { items, uuid, version, zip, blocks, textures: written, without_model })

@@ -45,15 +45,23 @@ impl Bridge {
         // Mod blocks: generate Bedrock blocks from the server's mod jars, when we can see them.
         let generated = match std::env::var("AB_MODS_DIR") {
             Ok(dir) => {
-                let mut names: Vec<String> = blocks.stand_in_states.keys().cloned().collect();
-                names.sort();
+                let mut names: Vec<ab_packgen::ModBlock> = blocks
+                    .stand_in_states
+                    .iter()
+                    .map(|(n, s)| ab_packgen::ModBlock { name: n.clone(), states: s.clone() })
+                    .collect();
+                names.sort_by(|a, b| a.name.cmp(&b.name));
                 let mut item_names = items.missing.clone();
                 item_names.sort();
                 let pack = ab_packgen::generate(dir.as_ref(), &names, &item_names, "Aether Bridge content").map_err(|e| format!("generating the pack: {e}"))?;
                 let mut moved = 0;
+                let mut variants = 0;
                 for b in &pack.blocks {
-                    moved += blocks.take_over(&b.name, ab_bedrock::world::block_hash(&b.name, &[]));
+                    let n = b.variants.len();
+                    variants += n;
+                    moved += blocks.take_over(&b.name, &|state| crate::custom::variant_hash(&b.name, b.states.get(&state).copied().unwrap_or(0), n));
                 }
+                eprintln!("Generated block looks: {variants} (model and rotation pairs).");
                 let missing_ids = items.missing_ids.clone();
                 let mut custom_items = 0;
                 for (i, it) in pack.items.iter().enumerate() {

@@ -27,8 +27,9 @@ pub struct BlockTable {
     pub stand_in: usize,
     /// Java blocks that got a stand-in, with how many states each.
     pub missing: Vec<(String, usize)>,
-    /// The Java state IDs of each stand-in block, so a generated Bedrock block can take them over.
-    pub stand_in_states: HashMap<String, Vec<u32>>,
+    /// The Java state IDs (with their properties) of each stand-in block, so a generated Bedrock
+    /// block can take them over.
+    pub stand_in_states: HashMap<String, Vec<(u32, serde_json::Map<String, Value>)>>,
     pub air: i32,
 }
 
@@ -311,7 +312,7 @@ impl BlockTable {
             let jprops = s["props"].as_object().unwrap_or(&empty);
             let Some((bname, renamed)) = bedrock_name(jname, &known, jprops) else {
                 *missing.entry(jname.to_string()).or_default() += 1;
-                t.stand_in_states.entry(jname.to_string()).or_default().push(id as u32);
+                t.stand_in_states.entry(jname.to_string()).or_default().push((id as u32, jprops.clone()));
                 t.stand_in += 1;
                 t.ids[id] = stand_in;
                 continue;
@@ -348,10 +349,10 @@ impl BlockTable {
 
     /// Show every state of a stand-in Java block as `bedrock` instead (a generated custom block).
     /// Returns how many states moved.
-    pub fn take_over(&mut self, java_block: &str, bedrock: i32) -> usize {
+    pub fn take_over(&mut self, java_block: &str, bedrock: &dyn Fn(u32) -> i32) -> usize {
         let Some(states) = self.stand_in_states.remove(java_block) else { return 0 };
-        for &s in &states {
-            self.ids[s as usize] = bedrock;
+        for (s, _) in &states {
+            self.ids[*s as usize] = bedrock(*s);
         }
         self.stand_in -= states.len();
         self.missing.retain(|(n, _)| n != java_block);
