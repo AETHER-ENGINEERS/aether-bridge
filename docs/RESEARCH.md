@@ -359,6 +359,46 @@ The target: a PS5 on the same home network joins a server the operator hosts the
   [MCPE-169380](https://bugs-legacy.mojang.com/browse/MCPE-169380), which didn't load when checked). A Microsoft account sign-in is
   needed for cross-play. **To verify** on the PS5: whether a LAN join to the bridge needs PS Plus.
 
+## 12. World height: tall Java dimensions on Bedrock
+
+Some world specs ask for Java dimensions spanning Y −512..512 (1,024 blocks, 1:1 vertical scale) with no sky ceiling, so
+airships can climb far up. Java allows this: `dimension_type` takes `min_y` from −2032 to 2031 and `height` up to 4064, in
+multiples of 16 ([minecraft.wiki: Tutorial: Adding a new dimension](https://minecraft.wiki/w/Tutorial:Adding_a_new_dimension)).
+
+- **Vanilla Bedrock heights are fixed.** The Overworld is 384 blocks (−64..320). The Nether and End don't take custom heights
+  ([Microsoft Learn: Creating custom dimensions](https://learn.microsoft.com/en-us/minecraft/creator/documents/scripting/custom-dimension-api-tutorial?view=minecraft-bedrock-stable),
+  updated 2026-11-06; [minecraft.wiki: Dimension](https://minecraft.wiki/w/Dimension)). An older add-on component,
+  `minecraft:dimension_bounds`, let a pack move the Overworld's limits to any multiple of 16 in −512..512
+  ([Microsoft Learn: Data-driven overworld height](https://learn.microsoft.com/en-us/minecraft/creator/documents/datadrivenoverworldheight), 2023).
+  The wiki's history says that from Preview 26.50.25 "vanilla dimensions can no longer be modified"
+  ([minecraft.wiki: Dimension definition](https://minecraft.wiki/w/Dimension_definition)).
+- **Custom dimensions are in stable Bedrock now, and reach exactly −512..512.** History per the wiki: a scripting registry
+  behind Beta APIs in 26.20, stable from Preview 26.30.29, JSON dimension files in 26.50 (briefly capped at 384), and the full
+  −512..512 range again from 26.50.26. The current component is `minecraft:dimension_height`:
+  - `min_y` takes a multiple of 16, at least −512.
+  - `height_range` takes a multiple of 16 from 16 to 1024.
+  - `min_y + height_range` may not pass 512, and the top is exclusive.
+  - So `min_y: -512, height_range: 1024` is the largest dimension Bedrock allows, and it matches the −512..512 spec block for block.
+  - Generation is void only. A bridge doesn't need terrain generation, since it sends every chunk.
+  - Players travel by `/execute in <id> run tp` or the Script API's `player.teleport` with a dimension. There's no portal system.
+  - Sources: [Microsoft Learn tutorial](https://learn.microsoft.com/en-us/minecraft/creator/documents/scripting/custom-dimension-api-tutorial?view=minecraft-bedrock-stable)
+    (the JSON path needs 1.26.50) and [minecraft.wiki: Dimension definition](https://minecraft.wiki/w/Dimension_definition).
+- **How a client learns a dimension's height.** Bedrock has `DimensionDataPacket` (ID 180), described as "data-driven
+  dimension properties": a map from dimension identifier to a definition holding height bounds and generator type
+  ([Mojang protocol docs: DimensionDataPacket](https://mojang.github.io/bedrock-protocol-docs/latest/packets/dimension-data-packet/),
+  protocol 2272). The page doesn't list the nested fields. Geyser models a Bedrock dimension as a minimum Y plus a height,
+  and warns when a Java dimension is taller than Bedrock accepts ([Geyser commit](https://gitdab.com/GeyserMC/Geyser/commit/cf8114543e38032e02f27d672f8f98c919e2c112);
+  knowledge only). **To verify** by the BDS oracle: load a pack with a −512..512 JSON dimension, join, and capture what the
+  server sends (DimensionData, StartGame, ChangeDimension) and how the client names a custom dimension on the wire.
+- **Sky.** The wiki notes the Overworld has sky features and atmospherics, and the End has a black sky. Custom biomes can set
+  fog and sky colours (Microsoft Learn tutorial). Custom dimensions get a `minecraft:clouds` component from 26.60, with a cloud
+  height in −512..512 ([minecraft.wiki: Dimension definition](https://minecraft.wiki/w/Dimension_definition)). Fog and
+  atmospherics come from the resource pack. **To verify:** how dark a "space" sky can get on a custom dimension, by
+  resource pack alone.
+- **Other paths, rejected or kept as fallbacks** (our own reasoning, §3.5 of DESIGN):
+  - a sliding vertical window inside a 384-block dimension;
+  - stacked dimensions with handoff, which puts a loading screen at every seam.
+
 ## Open questions, in order
 
 1. The NetherNet LAN discovery format on UDP 7551, and the 26.70 reliable/ack signals. Read df-mc/nethernet-spec, then capture
@@ -377,3 +417,6 @@ The target: a PS5 on the same home network joins a server the operator hosts the
 13. NeoForge: reading mod jar assets from a dedicated server; data maps, menus, capabilities.
 14. PS5: does it see and join the bridge's NetherNet LAN announce on UDP 7551 like the Xbox? HTTP or HTTPS signalling, and
     does it ask for PS Plus? Capture from a real PS5 (§11).
+15. Tall worlds: does a 26.7x client joined to a remote server accept a custom dimension of −512..512 from the bridge
+    (DimensionData plus ChangeDimension), with no add-on installed beyond the streamed packs? How heavy is a 1,024-block
+    column on an Xbox and a PS5 (memory, frame time, sub-chunk requests)? Check with the BDS oracle, then on the consoles (§12).

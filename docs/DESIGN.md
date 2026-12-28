@@ -91,6 +91,44 @@ means three things:
 | Inventories and windows | Java container menus ↔ Bedrock containers, or forms | Vanilla menus map 1:1. Modded menus: §4. |
 | Chat, commands, scoreboard, bossbar, titles, sounds, particles | name tables plus small adapters | Commands: send the Java command tree as Bedrock AvailableCommands. |
 
+### 3.5 Tall worlds (Java −512..512 on Bedrock)
+
+Some world specs want Java dimensions of −512..512 with no sky ceiling (airships up into space). Bedrock's vanilla
+dimensions are fixed (the Overworld is −64..320), but stable Bedrock custom dimensions reach exactly −512..512
+(RESEARCH §12). Three ways to carry a tall Java dimension, best first:
+
+1. **One custom Bedrock dimension per tall Java dimension (the plan).** The bridge declares a Bedrock custom dimension with
+   `min_y` −512 and `height_range` 1024, void generation, and sends every chunk itself. The generated behaviour pack for the
+   world carries the dimension definition, and the DimensionData packet tells a joined client its bounds (to confirm: open
+   question 15). Even a Java "overworld" that tall becomes a custom dimension on Bedrock.
+   - Chunk resends: none from climbing. Y passes straight through.
+   - Cost: a column is 64 sub-chunks instead of 24. The sub-chunk request system means the client asks only for what's near
+     it, so sending scales with what the player sees, not the whole column. Console memory and frame time get measured.
+   - Lighting: Bedrock clients light their own sub-chunks, so nothing changes in translation.
+   - Entities: coordinates pass through unchanged, so tracking stays exact at any height.
+   - Sky: the custom dimension's own sky, fog and clouds (resource pack plus `minecraft:clouds`). Make it darken toward space
+     with fog and biome sky colours by height band. How far this goes is to verify.
+   - Crossing between realms (gateways, waypoint crystals) maps onto Bedrock dimension changes, which show a loading
+     screen. That's fine at a gateway, and the world spec already treats realms as separate places.
+2. **Sliding vertical window (fallback, if custom dimensions can't reach a remote client).** The client stays in a 384-block
+   dimension, and the bridge keeps an offset so Bedrock Y = Java Y − offset. Climbing near the window's top re-bases it.
+   - Chunk resends: on every re-base, every sub-chunk in view moves. At render distance 16 that's about 1,000 columns × 24
+     sub-chunks, sent again. Use large steps (about 192 blocks) with hysteresis, so a re-base happens rarely and never
+     flickers at a boundary.
+   - Lighting: the client relights everything resent. Skylight is wrong near the window's top: a sky-lit column whose upper
+     part is cut off reads as open sky, and things above the window cast no shadow. Mostly invisible in open air, wrong
+     under tall overhangs.
+   - Entities: each re-base moves every tracked entity (the bridge re-sends positions) and teleports the player by the
+     offset, with a small hitch. Projectiles and airships crossing the seam need care.
+   - Sky: the horizon and cloud height jump at each re-base unless the bridge hides them with fog.
+3. **Stacked dimensions with handoff (rejected for travel).** Split −512..512 into layers, each its own Bedrock dimension,
+   and switch when the player crosses. Every seam is a dimension change, which means a loading screen, a reloaded view and
+   entities lost across the seam, all mid-flight. An airship can't fly through that. It's worse than the window in every
+   column above, so we don't build it.
+
+The bridge reads the Java dimension's height from the registry data in the configuration phase, picks path 1 when the
+Bedrock client supports it, and falls back to path 2 only for taller-than-1,024 or unsupported cases.
+
 ## 4. Mod content: generate real Bedrock add-ons
 
 **The backbone:** become intimately familiar with the official Minecraft APIs on both sides.
