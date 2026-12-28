@@ -27,6 +27,8 @@ pub struct BlockTable {
     pub stand_in: usize,
     /// Java blocks that got a stand-in, with how many states each.
     pub missing: Vec<(String, usize)>,
+    /// The Java state IDs of each stand-in block, so a generated Bedrock block can take them over.
+    pub stand_in_states: HashMap<String, Vec<u32>>,
     pub air: i32,
 }
 
@@ -300,7 +302,7 @@ impl BlockTable {
         let max_id = states.iter().filter_map(|s| s["id"].as_u64()).max().unwrap_or(0) as usize;
         let air = block_hash("minecraft:air", &[]);
         let stand_in = block_hash("minecraft:stone", &[]);
-        let mut t = BlockTable { ids: vec![air; max_id + 1], exact_name: 0, renamed: 0, stand_in: 0, missing: Vec::new(), air };
+        let mut t = BlockTable { ids: vec![air; max_id + 1], exact_name: 0, renamed: 0, stand_in: 0, missing: Vec::new(), stand_in_states: HashMap::new(), air };
         let mut missing: HashMap<String, usize> = HashMap::new();
         for s in &states {
             let id = s["id"].as_u64().unwrap_or(0) as usize;
@@ -309,6 +311,7 @@ impl BlockTable {
             let jprops = s["props"].as_object().unwrap_or(&empty);
             let Some((bname, renamed)) = bedrock_name(jname, &known, jprops) else {
                 *missing.entry(jname.to_string()).or_default() += 1;
+                t.stand_in_states.entry(jname.to_string()).or_default().push(id as u32);
                 t.stand_in += 1;
                 t.ids[id] = stand_in;
                 continue;
@@ -341,6 +344,18 @@ impl BlockTable {
         m.sort();
         t.missing = m;
         Ok(t)
+    }
+
+    /// Show every state of a stand-in Java block as `bedrock` instead (a generated custom block).
+    /// Returns how many states moved.
+    pub fn take_over(&mut self, java_block: &str, bedrock: i32) -> usize {
+        let Some(states) = self.stand_in_states.remove(java_block) else { return 0 };
+        for &s in &states {
+            self.ids[s as usize] = bedrock;
+        }
+        self.stand_in -= states.len();
+        self.missing.retain(|(n, _)| n != java_block);
+        states.len()
     }
 
     pub fn get(&self, java_state: u32) -> i32 {

@@ -96,6 +96,8 @@ pub fn run(host: Option<String>) {
     let end = Instant::now() + Duration::from_secs(20);
     let pkt = |name: &str, v: serde_json::Value| Packet { id: s.id(name).unwrap(), payload: s.encode(name, &v).unwrap() };
     let mut spawned_at: Option<Instant> = None;
+    let (mut pack_name, mut pack_chunks, mut pack_got) = (String::new(), 0usize, 0usize);
+    let mut pack_bytes: Vec<u8> = Vec::new();
     let mut after: std::collections::BTreeMap<String, usize> = Default::default();
     let mut undecodable: std::collections::BTreeMap<String, usize> = Default::default();
     while Instant::now() < end {
@@ -137,8 +139,41 @@ pub fn run(host: Option<String>) {
                                 out_queue.push(framing.encode(&[Packet { id: s.id("Login").unwrap(), payload: login }]));
                             }
                             "ResourcePacksInfo" => {
-                                let r = Packet { id: s.id("ResourcePackClientResponse").unwrap(), payload: vec![2, 0, 0] };
+                                let v = s.decode("ResourcePacksInfo", &p.payload).unwrap_or_default();
+                                let packs = v["Resource Packs"].as_array().map(Vec::len).unwrap_or(0);
+                                println!("{step}. packs offered: {packs}");
+                                step += 1;
+                                let code = if packs > 0 { 1 } else { 2 };
+                                let r = Packet { id: s.id("ResourcePackClientResponse").unwrap(), payload: vec![code, 0, 0] };
                                 out_queue.push(framing.encode(&[r]));
+                            }
+                            "ResourcePackDataInfo" => {
+                                let v = s.decode("ResourcePackDataInfo", &p.payload).unwrap_or_default();
+                                pack_name = v["Resource Name"].as_str().unwrap_or("").to_string();
+                                pack_chunks = v["Number of Chunks"].as_u64().unwrap_or(0) as usize;
+                                println!("   pack info: {pack_name}, {pack_chunks} chunks");
+                                for i in 0..pack_chunks {
+                                    let req = pkt("ResourcePackChunkRequest", json!({"Resource Name": pack_name, "Chunk": i}));
+                                    out_queue.push(framing.encode(&[req]));
+                                }
+                            }
+                            "ResourcePackChunkData" => {
+                                // Our decoder reads strings as text, so take the raw bytes after the header fields.
+                                let v = s.decode("ResourcePackChunkData", &p.payload).unwrap_or_default();
+                                let mut r = ab_wire::Reader::new(&p.payload);
+                                let _ = r.bedrock_string();
+                                let _ = r.bytes(4 + 8);
+                                let n = r.varu32().unwrap_or(0) as usize;
+                                pack_bytes.extend_from_slice(r.bytes(n).unwrap_or(&[]));
+                                let _ = v;
+                                pack_got += 1;
+                                println!("   pack chunk {pack_got}/{pack_chunks}");
+                                if pack_got == pack_chunks {
+                                    println!("{step}. pack downloaded: {} bytes, {pack_chunks} chunks", pack_bytes.len());
+                                    step += 1;
+                                    let r = Packet { id: s.id("ResourcePackClientResponse").unwrap(), payload: vec![2, 0, 0] };
+                                    out_queue.push(framing.encode(&[r]));
+                                }
                             }
                             "ResourcePackStack" => {
                                 let r = Packet { id: s.id("ResourcePackClientResponse").unwrap(), payload: vec![3, 0, 0] };
@@ -146,7 +181,8 @@ pub fn run(host: Option<String>) {
                             }
                             "StartGame" => {
                                 let v = s.decode("StartGame", &p.payload);
-                                println!("{step}. StartGame: {}", if v.is_ok() { "decodes" } else { "DOES NOT DECODE" });
+                                let custom = v.as_ref().ok().and_then(|v| v["Block Properties"].as_array().map(Vec::len)).unwrap_or(0);
+                                println!("{step}. StartGame: {}, {custom} custom blocks", if v.is_ok() { "decodes" } else { "DOES NOT DECODE" });
                                 step += 1;
                                 out_queue.push(framing.encode(&[pkt("RequestChunkRadius", json!({"Chunk Radius": 6, "Max ChunkRadius": 6}))]));
                             }

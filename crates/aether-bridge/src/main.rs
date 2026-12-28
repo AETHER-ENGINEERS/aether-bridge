@@ -10,6 +10,7 @@
 //! of Mojang/bedrock-protocol-docs).
 
 mod auth;
+mod custom;
 mod entities;
 mod inventory;
 mod java;

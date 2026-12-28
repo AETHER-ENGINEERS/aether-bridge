@@ -6,6 +6,7 @@
 /// Bedrock protocol versions this bridge knows. 2259 = 1.26.70 / 1.26.71 (Mojang changelog, Dec 2026).
 pub mod batch;
 pub mod login;
+pub mod nbt;
 pub mod schema;
 pub mod world;
 

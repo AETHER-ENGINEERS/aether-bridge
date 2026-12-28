@@ -58,6 +58,11 @@ If you build on a machine you're also playing or streaming on, run heavy builds 
    `AB_JAVA_REPORTS` (the `packets.json`) and `AB_BEDROCK_BLOCKS` (the `mojang-blocks.json`), then `serve` as above.
    Bedrock players join from LAN Games and arrive on the Java server.
 
+Mod content: set `AB_MODS_DIR` to the server's `mods/` folder and the bridge builds a Bedrock resource pack from the mods'
+own block models and textures at start, sends it to each Bedrock player, and defines a Bedrock block for each mod block
+(textured full cubes for now). The pack holds the mods' textures, so it's built on your machine and never published;
+`AB_OUT_DIR` saves a copy (`aether-bridge-content.mcpack`) to look at.
+
 AutoModpack: the bridge answers AutoModpack's login check (its handshake, and "nothing to install"), so a server with
 `requireAutoModpackOnClient: true` keeps that setting for Java players and still lets Bedrock players in.
 

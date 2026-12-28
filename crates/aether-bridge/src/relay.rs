@@ -31,12 +31,39 @@ pub struct Bridge {
     pub biome_table: ab_translate::biomes::BiomeTable,
     /// Registry ID of `minecraft:custom_data`, the one component the companion sends bridge players.
     pub custom_data_type: i32,
+    /// The pack and custom blocks generated from the server's mods (`AB_MODS_DIR`).
+    pub generated: Option<crate::custom::Generated>,
 }
 
 impl Bridge {
     /// Read the companion's export folder and Mojang's Bedrock block metadata.
     pub fn load(java: JavaConfig, export: &Path, bedrock_blocks: &Path) -> Result<Bridge, String> {
-        let blocks = BlockTable::build(&export.join("blockstates.json"), bedrock_blocks).map_err(|e| format!("{e:?}"))?;
+        let mut blocks = BlockTable::build(&export.join("blockstates.json"), bedrock_blocks).map_err(|e| format!("{e:?}"))?;
+        // Mod blocks: generate Bedrock blocks from the server's mod jars, when we can see them.
+        let generated = match std::env::var("AB_MODS_DIR") {
+            Ok(dir) => {
+                let mut names: Vec<String> = blocks.stand_in_states.keys().cloned().collect();
+                names.sort();
+                let pack = ab_packgen::generate(dir.as_ref(), &names, "Aether Bridge content").map_err(|e| format!("generating the pack: {e}"))?;
+                let mut moved = 0;
+                for b in &pack.blocks {
+                    moved += blocks.take_over(&b.name, ab_bedrock::world::block_hash(&b.name, &[]));
+                }
+                eprintln!(
+                    "Generated pack: {} custom blocks ({moved} Java states), {} textures, {} KiB; {} mod blocks without a model.",
+                    pack.blocks.len(),
+                    pack.textures,
+                    pack.zip.len() / 1024,
+                    pack.without_model.len()
+                );
+                if let Ok(out) = std::env::var("AB_OUT_DIR") {
+                    let _ = std::fs::create_dir_all(&out);
+                    let _ = std::fs::write(std::path::Path::new(&out).join("aether-bridge-content.mcpack"), &pack.zip);
+                }
+                Some(crate::custom::Generated::new(pack))
+            }
+            Err(_) => None,
+        };
         let read = |f: &str| -> Result<Value, String> {
             let t = std::fs::read_to_string(export.join(f)).map_err(|e| format!("{f}: {e}"))?;
             serde_json::from_str(&t).map_err(|e| format!("{f}: {e}"))
@@ -61,7 +88,7 @@ impl Bridge {
             .and_then(|c| c["id"].as_i64())
             .ok_or("the export has no minecraft:custom_data component type: update the companion")? as i32;
         let biome_table = ab_translate::biomes::BiomeTable::build(&export.join("biomes.json"), &bedrock_blocks.with_file_name("mojang-biomes.json"))?;
-        Ok(Bridge { java, blocks, block_states, biomes, dims, keys: crate::auth::Keys::load(), entities, items, biome_table, custom_data_type })
+        Ok(Bridge { java, blocks, block_states, biomes, dims, keys: crate::auth::Keys::load(), entities, items, biome_table, custom_data_type, generated })
     }
 }
 

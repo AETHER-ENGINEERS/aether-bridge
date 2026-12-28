@@ -27,6 +27,32 @@ const COMPRESSION_THRESHOLD: usize = 256;
 /// Own world: spawn on top of the floor at y = 0 (Bedrock positions are at eye height).
 const SPAWN: (f32, f32, f32) = (0.5, 2.62, 0.5);
 const MAX_RADIUS: i32 = 8;
+/// Resource pack download chunk.
+const PACK_CHUNK: usize = 256 * 1024;
+
+fn generated(ss: &Session) -> Option<&crate::custom::Generated> {
+    ss.bridge.as_ref()?.generated.as_ref()
+}
+
+/// ResourcePacksInfo: the generated pack, if any, required.
+fn packs_info(ss: &Session) -> Value {
+    let Some(g) = generated(ss) else { return json!({}) };
+    let (msb, lsb) = g.uuid_parts();
+    json!({
+        "Resource Pack Required": true,
+        "Resource Packs": [{
+            "Pack Id Version": {"Pack UUID": {"Most Significant Bits": msb, "Least Significant Bits": lsb}, "Pack Version": {"Version": g.version}},
+            "Pack Size": g.pack.zip.len(),
+            "Content Key": "",
+            "Subpack Name": "",
+            "Content Identity": {"Identity": ""},
+            "Has Scripts": false,
+            "Is Addon Pack": false,
+            "Is Ray Tracing Capable": false,
+            "CDN URL": "",
+        }],
+    })
+}
 
 pub struct Session {
     pub peer: Peer,
@@ -165,16 +191,54 @@ fn handle(ss: &mut Session, p: Packet) {
                 });
                 ss.java_pending = Some(rx);
             }
-            ss.send(&[("PlayStatus", json!({"Status": "LoginSuccess"})), ("ResourcePacksInfo", json!({}))]);
+            let info = packs_info(ss);
+            ss.send(&[("PlayStatus", json!({"Status": "LoginSuccess"})), ("ResourcePacksInfo", info)]);
         }
         "ResourcePackClientResponse" => match p.payload.first().copied().unwrap_or(0) {
             3 => start_game(ss),
             0 => eprintln!("{}: refused the packs.", ss.who),
-            _ => ss.send(&[(
-                "ResourcePackStack",
-                json!({"Base Game Version": crate::GAME_VERSION, "Experiments": {"Toggles": [], "ExperimentsEverToggled": false}}),
-            )]),
+            1 if generated(ss).is_some() => {
+                let g = generated(ss).unwrap();
+                let chunks = g.pack.zip.len().div_ceil(PACK_CHUNK);
+                let info = json!({
+                    "Resource Name": g.resource_name,
+                    "Chunk Size": PACK_CHUNK,
+                    "Number of Chunks": chunks,
+                    "File Size": g.pack.zip.len(),
+                    "File Hash": {"hex": ab_bedrock::schema::hex(&g.sha256)},
+                    "Is Premium Pack": false,
+                    "Pack Type": 6,
+                });
+                eprintln!("{}: downloading the generated pack ({chunks} chunks).", ss.who);
+                ss.send(&[("ResourcePackDataInfo", info)]);
+            }
+            _ => {
+                let list: Vec<Value> = generated(ss)
+                    .map(|g| vec![json!({"Pack ID": ab_packgen::uuid_string(&g.pack.uuid), "Version": g.version, "Sub Pack Name": ""})])
+                    .unwrap_or_default();
+                let required = !list.is_empty();
+                ss.send(&[(
+                    "ResourcePackStack",
+                    json!({"Texture Pack Required": required, "Texture Pack List": list, "Base Game Version": crate::GAME_VERSION, "Experiments": {"Toggles": [], "ExperimentsEverToggled": false}}),
+                )]);
+            }
         },
+        "ResourcePackChunkRequest" => {
+            let v = match ss.s.decode("ResourcePackChunkRequest", &p.payload) {
+                Ok(v) => v,
+                Err(e) => {
+                    eprintln!("{}: unreadable pack chunk request: {e}", ss.who);
+                    Value::Null
+                }
+            };
+            let Some(g) = generated(ss) else { return };
+            let i = v["Chunk"].as_i64().unwrap_or(0).max(0) as usize;
+            let start = (i * PACK_CHUNK).min(g.pack.zip.len());
+            let end = (start + PACK_CHUNK).min(g.pack.zip.len());
+            let data = ab_bedrock::schema::hex(&g.pack.zip[start..end]);
+            let name = g.resource_name.clone();
+            ss.send(&[("ResourcePackChunkData", json!({"Resource Name": name, "Chunk ID": i, "Byte Offset": start, "Chunk Data": {"hex": data}}))]);
+        }
         "RequestChunkRadius" => {
             let v = ss.s.decode("RequestChunkRadius", &p.payload).unwrap_or(Value::Null);
             let want = v["Chunk Radius"].as_i64().unwrap_or(4) as i32;
@@ -187,6 +251,7 @@ fn handle(ss: &mut Session, p: Packet) {
 
 /// The StartGame both modes share; `pos` at eye height.
 pub fn start_game_packets(ss: &mut Session, pos: (f32, f32, f32), rot: (f32, f32), game_type: &str, dimension: i32, items: Value) {
+    let block_properties: Vec<Value> = generated(ss).map(|g| g.block_properties.clone()).unwrap_or_default();
     let start = json!({
         "Entity ID": {"Actor Unique ID": 1},
         "Runtime ID": {"Actor Runtime ID": 1},
@@ -214,6 +279,7 @@ pub fn start_game_packets(ss: &mut Session, pos: (f32, f32, f32), rot: (f32, f32
         "Multiplayer Correlation Id": "00000000-0000-4000-8000-000000000000",
         "Server Version": crate::GAME_VERSION,
         "BlockNetworkIds Are Hashes": true,
+        "Block Properties": block_properties,
     });
     let jigsaw = json!({"nbt": empty_jigsaw_nbt()});
     ss.send(&[

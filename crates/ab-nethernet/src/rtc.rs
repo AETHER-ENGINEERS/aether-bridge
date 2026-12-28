@@ -103,11 +103,13 @@ fn run(mut rtc: Rtc, socket: UdpSocket, local: SocketAddr, to_app: Sender<Vec<u8
                 }
             }
             if !queued.is_empty() {
-                let frag = queued.remove(0);
-                if let Some(mut ch) = rtc.channel(id) {
-                    let _ = ch.write(true, &frag);
+                // write() returns false when the send buffer is full: keep the fragment and let the
+                // network drain it (reading input below) before trying again.
+                let sent = rtc.channel(id).map(|mut ch| ch.write(true, &queued[0]).unwrap_or(false)).unwrap_or(false);
+                if sent {
+                    queued.remove(0);
+                    continue;
                 }
-                continue;
             }
         }
         let wait = deadline.saturating_duration_since(Instant::now()).clamp(Duration::from_millis(1), Duration::from_millis(5));
