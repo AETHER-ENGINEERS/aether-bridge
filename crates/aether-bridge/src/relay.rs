@@ -33,6 +33,8 @@ pub struct Bridge {
     pub custom_data_type: i32,
     /// The pack and custom blocks generated from the server's mods (`AB_MODS_DIR`).
     pub generated: Option<crate::custom::Generated>,
+    /// Java menu type ID → name.
+    pub menus: Vec<String>,
 }
 
 impl Bridge {
@@ -99,7 +101,15 @@ impl Bridge {
             .and_then(|c| c["id"].as_i64())
             .ok_or("the export has no minecraft:custom_data component type: update the companion")? as i32;
         let biome_table = ab_translate::biomes::BiomeTable::build(&export.join("biomes.json"), &bedrock_blocks.with_file_name("mojang-biomes.json"))?;
-        Ok(Bridge { java, blocks, block_states, biomes, dims, keys: crate::auth::Keys::load(), entities, items, biome_table, custom_data_type, generated })
+        let mut menus = Vec::new();
+        for m in read("menu_types.json").unwrap_or(Value::Null).as_array().into_iter().flatten() {
+            let (Some(id), Some(n)) = (m["id"].as_u64(), m["name"].as_str()) else { continue };
+            if menus.len() <= id as usize {
+                menus.resize(id as usize + 1, String::new());
+            }
+            menus[id as usize] = n.to_string();
+        }
+        Ok(Bridge { java, blocks, block_states, biomes, dims, keys: crate::auth::Keys::load(), entities, items, biome_table, custom_data_type, generated, menus })
     }
 }
 
@@ -127,6 +137,11 @@ pub struct Relay {
     inv: crate::inventory::Inventory,
     /// Java's block-change sequence (acknowledged by the server).
     sequence: i32,
+    containers: crate::containers::Containers,
+    /// Each loaded Java chunk as sent, and blocks changed since, so a fake block can be put back.
+    chunks: HashMap<(i32, i32), Vec<u8>>,
+    changed: HashMap<(i32, i32, i32), u32>,
+    feet: (i32, i32, i32),
     auth_input_warned: bool,
 }
 
@@ -164,6 +179,10 @@ impl Relay {
             last_move: Instant::now(),
             on_ground: true,
             sequence: 0,
+            containers: Default::default(),
+            chunks: HashMap::new(),
+            changed: HashMap::new(),
+            feet: (0, 0, 0),
             auth_input_warned: false,
         }
     }
@@ -275,7 +294,23 @@ impl Relay {
 
     fn from_java(&mut self, ss: &mut Session, name: &str, p: &[u8]) {
         match name {
-            "level_chunk_with_light" => self.chunk(ss, p),
+            "level_chunk_with_light" => {
+                if p.len() >= 8 {
+                    let x = i32::from_be_bytes(p[0..4].try_into().unwrap());
+                    let z = i32::from_be_bytes(p[4..8].try_into().unwrap());
+                    self.chunks.insert((x, z), p.to_vec());
+                    self.changed.retain(|k, _| (k.0 >> 4, k.2 >> 4) != (x, z));
+                }
+                self.chunk(ss, p)
+            }
+            "forget_level_chunk" => {
+                if p.len() >= 8 {
+                    let z = i32::from_be_bytes(p[0..4].try_into().unwrap());
+                    let x = i32::from_be_bytes(p[4..8].try_into().unwrap());
+                    self.chunks.remove(&(x, z));
+                    self.changed.retain(|k, _| (k.0 >> 4, k.2 >> 4) != (x, z));
+                }
+            }
             "chunk_batch_finished" if !self.spawned => {
                 self.spawned = true;
                 ss.send(&[("PlayStatus", json!({"Status": "PlayerSpawn"}))]);
@@ -357,6 +392,29 @@ impl Relay {
             }
             _ => {
                 let b = self.b.clone();
+                let menus = |id: i32| b.menus.get(id.max(0) as usize).cloned().unwrap_or_default();
+                let cd = b.custom_data_type;
+                let items = &b.items;
+                let mut read_slot = |buf: &[u8], r: &mut Reader| -> Option<(i16, i32)> {
+                    ab_java::slot::read(buf, r, cd).ok().map(|s| if s.count > 0 { (items.get(s.item), s.count) } else { (0, 0) })
+                };
+                let (chunks, changed, blocks, sections, min_y) = (&self.chunks, &self.changed, &b.blocks, self.sections, self.min_y);
+                let bs = b.block_states;
+                let biomes = b.biomes;
+                let restore = |pos: (i32, i32, i32)| -> i32 {
+                    if let Some(&s) = changed.get(&pos) {
+                        return blocks.get(s);
+                    }
+                    let Some(raw) = chunks.get(&(pos.0 >> 4, pos.2 >> 4)) else { return blocks.air };
+                    let Ok(col) = ab_java::chunk::parse(raw, sections, bs, biomes) else { return blocks.air };
+                    let si = ((pos.1 - min_y) >> 4) as usize;
+                    let Some(sec) = col.sections.get(si) else { return blocks.air };
+                    let (x, y, z) = ((pos.0 & 15) as usize, ((pos.1 - min_y) & 15) as usize, (pos.2 & 15) as usize);
+                    blocks.get(sec.states[(y << 8) | (z << 4) | x])
+                };
+                if self.containers.from_java(ss, name, p, &menus, &mut read_slot, self.feet, &restore) {
+                    return;
+                }
                 if !self.inv.handle(ss, &b.items, name, p) {
                     self.ents.handle(ss, &b.entities, name, p);
                 }
@@ -364,7 +422,8 @@ impl Relay {
         }
     }
 
-    fn update_block(&self, ss: &mut Session, x: i32, y: i32, z: i32, state: u32) {
+    fn update_block(&mut self, ss: &mut Session, x: i32, y: i32, z: i32, state: u32) {
+        self.changed.insert((x, y, z), state);
         let id = self.b.blocks.get(state) as u32;
         ss.send(&[("UpdateBlock", json!({"Block Position": {"X": x, "Y": y, "Z": z}, "Block Runtime ID": id, "Flags": 3, "Layer": 0}))]);
     }
@@ -423,6 +482,7 @@ impl Relay {
                 }
                 let f = |i: usize| f32::from_le_bytes(p[i..i + 4].try_into().unwrap());
                 let (pitch, yaw, x, y, z) = (f(0), f(4), f(8), f(12), f(16));
+                self.feet = (x.floor() as i32, (y - 1.62).floor() as i32, z.floor() as i32);
                 if self.spawned && self.last_move.elapsed() >= Duration::from_millis(45) {
                     self.last_move = Instant::now();
                     self.send_move((x as f64, y as f64 - 1.62, z as f64), yaw, pitch, self.on_ground);
@@ -435,6 +495,26 @@ impl Relay {
                     }
                     Err(_) => {}
                 }
+                true
+            }
+            "ItemStackRequest" => {
+                self.containers.requests(ss, &self.out, p);
+                true
+            }
+            "ContainerClose" => {
+                let b = self.b.clone();
+                let (chunks, changed, blocks, sections, min_y, bs, biomes) = (&self.chunks, &self.changed, &b.blocks, self.sections, self.min_y, b.block_states, b.biomes);
+                let restore = |pos: (i32, i32, i32)| -> i32 {
+                    if let Some(&s) = changed.get(&pos) {
+                        return blocks.get(s);
+                    }
+                    let Some(raw) = chunks.get(&(pos.0 >> 4, pos.2 >> 4)) else { return blocks.air };
+                    let Ok(col) = ab_java::chunk::parse(raw, sections, bs, biomes) else { return blocks.air };
+                    let Some(sec) = col.sections.get(((pos.1 - min_y) >> 4) as usize) else { return blocks.air };
+                    let (x, y, z) = ((pos.0 & 15) as usize, ((pos.1 - min_y) & 15) as usize, (pos.2 & 15) as usize);
+                    blocks.get(sec.states[(y << 8) | (z << 4) | x])
+                };
+                self.containers.closed_by_player(ss, &self.out, &restore);
                 true
             }
             "InventoryTransaction" => {
@@ -590,6 +670,7 @@ impl Relay {
         match t["Action Type"].as_str().unwrap_or("") {
             "Place" => {
                 let pos = block_pos(&t["Position"]);
+                self.containers.last_click = Some((pos, Instant::now()));
                 let face = t["Face"].as_i64().unwrap_or(1).clamp(0, 5) as i32;
                 let c = &t["Click Position"];
                 let f = |k: &str| c[k].as_f64().unwrap_or(0.5) as f32;
