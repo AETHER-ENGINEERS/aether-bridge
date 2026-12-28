@@ -12,6 +12,7 @@
 mod auth;
 mod containers;
 mod custom;
+mod dimensions;
 mod entities;
 mod inventory;
 mod java;

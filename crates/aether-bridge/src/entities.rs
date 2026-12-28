@@ -149,6 +149,13 @@ pub struct Entities {
 }
 
 impl Entities {
+    /// Remove every actor (on a dimension change).
+    pub fn clear(&mut self, ss: &mut Session) {
+        for (_, a) in self.actors.drain() {
+            ss.send(&[("RemoveActor", json!({"Target Actor ID": {"Actor Unique ID": a.runtime as i64}}))]);
+        }
+    }
+
     pub fn pos(&self, java_id: i32) -> Option<(f64, f64, f64)> {
         self.actors.get(&java_id).map(|a| a.pos)
     }

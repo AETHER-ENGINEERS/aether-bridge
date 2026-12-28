@@ -103,10 +103,12 @@ Some world specs want Java dimensions of −512..512 with no sky ceiling (airshi
 dimensions are fixed (the Overworld is −64..320), but stable Bedrock custom dimensions reach exactly −512..512
 (RESEARCH §12). Three ways to carry a tall Java dimension, best first:
 
-1. **One custom Bedrock dimension per tall Java dimension (the plan).** The bridge declares a Bedrock custom dimension with
+1. **One custom Bedrock dimension per tall Java dimension (the plan; built 2026-12-28).** The bridge declares a Bedrock custom dimension with
    `min_y` −512 and `height_range` 1024, void generation, and sends every chunk itself. The generated behaviour pack for the
-   world carries the dimension definition, and the DimensionData packet tells a joined client its bounds (to confirm: open
-   question 15). Even a Java "overworld" that tall becomes a custom dimension on Bedrock.
+   world carries the dimension definition, and the DimensionData packet tells a joined client its bounds. Mojang's schema
+   settles most of open question 15: each definition carries its own runtime ID (ours start at 10), its bounds, generator,
+   the UUID of the pack that registered it, a default biome and clouds, and ChangeDimension uses that ID. The companion
+   exports every level; Java's respawn packet becomes ChangeDimension at gateways and launchpads. Even a Java "overworld" that tall becomes a custom dimension on Bedrock.
    - Chunk resends: none from climbing. Y passes straight through.
    - Cost: a column is 64 sub-chunks instead of 24. The sub-chunk request system means the client asks only for what's near
      it, so sending scales with what the player sees, not the whole column. Console memory and frame time get measured.

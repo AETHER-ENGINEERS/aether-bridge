@@ -38,6 +38,17 @@ final class Export {
             Files.writeString(dir.resolve("menu_types.json"), GSON.toJson(ids(BuiltInRegistries.MENU)));
             Files.writeString(dir.resolve("sound_events.json"), GSON.toJson(ids(BuiltInRegistries.SOUND_EVENT)));
             Files.writeString(dir.resolve("crafting_recipes.json"), GSON.toJson(recipes(server)));
+            JsonArray levels = new JsonArray();
+            for (var level : server.getAllLevels()) {
+                JsonObject o = new JsonObject();
+                o.addProperty("name", level.dimension().location().toString());
+                o.addProperty("min_y", level.dimensionType().minY());
+                o.addProperty("height", level.dimensionType().height());
+                o.addProperty("effects", level.dimensionType().effectsLocation().toString());
+                o.addProperty("skylight", level.dimensionType().hasSkyLight());
+                levels.add(o);
+            }
+            Files.writeString(dir.resolve("levels.json"), GSON.toJson(levels));
             Files.writeString(dir.resolve("particle_types.json"), GSON.toJson(ids(BuiltInRegistries.PARTICLE_TYPE)));
             var access = server.registryAccess();
             Files.writeString(dir.resolve("biomes.json"), GSON.toJson(ids(access.registryOrThrow(Registries.BIOME))));

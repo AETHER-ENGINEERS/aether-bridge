@@ -213,6 +213,18 @@ impl Schemas {
                 }
                 Ok(Value::Object(out))
             }
+            "object" if n.get("additionalProperties").is_some() && n.get("propertyNames").is_some() => {
+                // A map with string keys: count, then `string key | value` per entry.
+                let count = length(r, &opts)?;
+                let entry = n["additionalProperties"].clone();
+                let mut out = Map::new();
+                for _ in 0..count {
+                    let len = length(r, &[])?;
+                    let k = String::from_utf8_lossy(r.take(len)?).into_owned();
+                    out.insert(k, self.dec(&entry, r)?);
+                }
+                Ok(Value::Object(out))
+            }
             "object" if n.get("additionalProperties").is_some() => {
                 let count = length(r, &opts)?;
                 let entry = n["additionalProperties"].clone();
@@ -308,6 +320,18 @@ impl Schemas {
                         out.push(1);
                     }
                     self.enc(&f, fv, out)?;
+                }
+                Ok(())
+            }
+            "object" if n.get("additionalProperties").is_some() && n.get("propertyNames").is_some() => {
+                let empty = Map::new();
+                let m = v.as_object().unwrap_or(&empty);
+                put_length(out, m.len(), &opts);
+                let entry = n["additionalProperties"].clone();
+                for (k, x) in m {
+                    put_length(out, k.len(), &[]);
+                    out.extend(k.as_bytes());
+                    self.enc(&entry, x, out)?;
                 }
                 Ok(())
             }
@@ -647,6 +671,27 @@ mod auth_input_tests {
         let back = s.decode("PlayerAuthInput", &b).unwrap();
         assert_eq!(back["Player Block Actions"][0]["Player Action Type"], "StartDestroyBlock");
         assert_eq!(back["Player Block Actions"][0]["Position"]["Y"], 69);
+    }
+}
+
+#[cfg(test)]
+mod map_tests {
+    use super::*;
+
+    #[test]
+    fn dimension_data_round_trips() {
+        let Ok(d) = std::env::var("AB_PROTOCOL_DOCS") else { return };
+        let s = Schemas::open(d).unwrap();
+        let v = json!({"Definitions": {"onemoment:together": {
+            "Minimum Y": -512, "Height Range": 1024, "Generator Type": "Void", "Dimension Type": {"value": 10},
+            "Pack Id": {"Most Significant Bits": 1, "Least Significant Bits": 2}, "Default Biome": "minecraft:plains",
+            "Cloud Height": 192, "Render Clouds": true,
+        }}});
+        let b = s.encode("DimensionData", &v).unwrap();
+        let back = s.decode("DimensionData", &b).unwrap();
+        assert_eq!(back["Definitions"]["onemoment:together"]["Height Range"], 1024);
+        assert_eq!(b[0], 1); // one entry
+        assert_eq!(&b[1..20], b"\x12onemoment:together");
     }
 }
 

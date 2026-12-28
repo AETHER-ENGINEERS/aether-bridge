@@ -181,7 +181,13 @@ fn handle(ss: &mut Session, p: Packet) {
             }
             eprintln!("{}: login as {}.", ss.who, name.as_deref().unwrap_or("a player"));
             ss.name = name.unwrap_or_else(|| "Bedrock".into());
-            ss.xuid = xuid.unwrap_or_else(|| rand::random::<u64>() >> 8);
+            // Without a verified XUID (AB_ALLOW_UNVERIFIED), a stable one from the name, so the same
+            // player keeps the same Java UUID between joins.
+            ss.xuid = xuid.unwrap_or_else(|| {
+                use sha2::{Digest, Sha256};
+                let h = Sha256::digest(ss.name.as_bytes());
+                u64::from_be_bytes(h[..8].try_into().unwrap()) >> 12
+            });
             ss.who = format!("{} ({})", ss.who, ss.name);
             if let Some(b) = ss.bridge.clone() {
                 let (tx, rx) = std::sync::mpsc::channel();
@@ -314,6 +320,12 @@ fn start_game(ss: &mut Session) {
         Some(info) => {
             eprintln!("{}: on the Java server at {:.1} {:.1} {:.1}.", ss.who, info.pos.0, info.pos.1, info.pos.2);
             let items = crate::inventory::registry(&ss.bridge.as_ref().unwrap().items);
+            // Custom dimensions first, so StartGame can name one.
+            let dims = {
+                let b = ss.bridge.as_ref().unwrap();
+                b.dimensions.packet(b.generated.as_ref().map(|g| g.uuid_parts()))
+            };
+            ss.send(&[("DimensionData", dims)]);
             start_game_packets(ss, (info.pos.0 as f32, info.pos.1 as f32 + 1.62, info.pos.2 as f32), (info.pitch, info.yaw), info.game_type, info.dimension, items);
             let crafting = ss.bridge.as_ref().unwrap().crafting.clone();
             ss.send(&[("CraftingData", crafting)]);

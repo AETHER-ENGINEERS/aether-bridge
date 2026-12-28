@@ -93,7 +93,7 @@ pub fn run(host: Option<String>) {
     let mut chunks = 0;
     let mut step = 3;
     let mut out_queue: Vec<Vec<u8>> = Vec::new();
-    let end = Instant::now() + Duration::from_secs(20);
+    let end = Instant::now() + Duration::from_secs(90);
     let pkt = |name: &str, v: serde_json::Value| Packet { id: s.id(name).unwrap(), payload: s.encode(name, &v).unwrap() };
     let mut spawned_at: Option<Instant> = None;
     let (mut pack_chunks, mut pack_got): (usize, usize) = (0, 0);
@@ -102,7 +102,8 @@ pub fn run(host: Option<String>) {
     let mut undecodable: std::collections::BTreeMap<String, usize> = Default::default();
     while Instant::now() < end {
         if let Some(t) = spawned_at {
-            if t.elapsed() > Duration::from_secs(6) {
+            let listen = if std::env::var("AB_PROBE_COMMAND").is_ok() { 25 } else { 6 };
+            if t.elapsed() > Duration::from_secs(listen) {
                 println!("after spawn: {after:?}");
                 if !undecodable.is_empty() {
                     println!("UNDECODABLE: {undecodable:?}");
@@ -188,6 +189,26 @@ pub fn run(host: Option<String>) {
                             }
                             "LevelChunk" => {
                                 chunks += 1;
+                                if spawned_at.is_some() {
+                                    *after.entry(format!("LevelChunk dim {}", ab_wire::Reader::new(&p.payload).vari32().and_then(|_| Ok(0)).unwrap_or(0) + {
+                                        let mut r = ab_wire::Reader::new(&p.payload);
+                                        let _ = r.vari32();
+                                        let _ = r.vari32();
+                                        r.vari32().unwrap_or(-1)
+                                    })).or_insert(0usize) += 1;
+                                }
+                                continue;
+                            }
+                            "ChangeDimension" => {
+                                let v = s.decode("ChangeDimension", &p.payload).unwrap_or_default();
+                                println!("   ChangeDimension to {}", v["Dimension ID"]["value"]);
+                                chunks = 0;
+                                continue;
+                            }
+                            "DimensionData" => {
+                                let v = s.decode("DimensionData", &p.payload).unwrap_or_default();
+                                let defs = v["Definitions"].as_object().map(|m| m.iter().map(|(k, d)| format!("{k} {}..{}", d["Minimum Y"], d["Minimum Y"].as_i64().unwrap_or(0) + d["Height Range"].as_i64().unwrap_or(0))).collect::<Vec<_>>()).unwrap_or_default();
+                                println!("   DimensionData: {defs:?}");
                                 continue;
                             }
                             _ if spawned_at.is_some() => {
@@ -202,7 +223,8 @@ pub fn run(host: Option<String>) {
                                 if v["Status"] == "PlayerSpawn" && spawned_at.is_none() {
                                     println!("{step}. spawn: after {chunks} chunks; listening 6 s more");
                                     spawned_at = Some(Instant::now());
-                                    let hello = json!({"Localize?": false, "Body": {"variant": 1, "value": {"Message Type": "chat", "Player Name": "probe", "Message": "hello from the probe"}}});
+                                    let msg = std::env::var("AB_PROBE_COMMAND").unwrap_or_else(|_| "hello from the probe".into());
+                                    let hello = json!({"Localize?": false, "Body": {"variant": 1, "value": {"Message Type": "chat", "Player Name": "probe", "Message": msg}}});
                                     out_queue.push(framing.encode(&[pkt("Text", hello)]));
                                 }
                             }

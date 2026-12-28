@@ -38,6 +38,7 @@ pub struct Bridge {
     pub sounds: crate::sounds::SoundTable,
     /// The CraftingData packet, built once.
     pub crafting: Value,
+    pub dimensions: crate::dimensions::Dimensions,
 }
 
 impl Bridge {
@@ -118,6 +119,12 @@ impl Bridge {
             .and_then(|c| c["id"].as_i64())
             .ok_or("the export has no minecraft:custom_data component type: update the companion")? as i32;
         let biome_table = ab_translate::biomes::BiomeTable::build(&export.join("biomes.json"), &bedrock_blocks.with_file_name("mojang-biomes.json"))?;
+        let dimensions = crate::dimensions::Dimensions::load(&read("levels.json").unwrap_or(Value::Null));
+        eprintln!(
+            "Dimensions: {} Java levels, {} as Bedrock custom dimensions.",
+            dimensions.levels.len(),
+            dimensions.levels.iter().filter(|l| l.custom).count()
+        );
         let (crafting, n) = crate::recipes::crafting_data(&read("crafting_recipes.json").unwrap_or(Value::Null), &items);
         eprintln!("Crafting: {n} recipes for Bedrock's grids.");
         let docs = std::env::var("AB_PROTOCOL_DOCS").unwrap_or_default();
@@ -130,7 +137,7 @@ impl Bridge {
             }
             menus[id as usize] = n.to_string();
         }
-        Ok(Bridge { java, blocks, block_states, biomes, dims, keys: crate::auth::Keys::load(), entities, items, biome_table, custom_data_type, generated, menus, sounds, crafting })
+        Ok(Bridge { java, blocks, block_states, biomes, dims, keys: crate::auth::Keys::load(), entities, items, biome_table, custom_data_type, generated, menus, sounds, crafting, dimensions })
     }
 }
 
@@ -158,6 +165,12 @@ pub struct Relay {
     inv: crate::inventory::Inventory,
     /// Java's block-change sequence (acknowledged by the server).
     sequence: i32,
+    /// The Java level the player is in.
+    level: String,
+    debug_counts: std::collections::BTreeMap<String, usize>,
+    debug_at: Instant,
+    /// Sections the Bedrock dimension keeps (all of a custom one).
+    keep_sections: usize,
     containers: crate::containers::Containers,
     /// Each loaded Java chunk as sent, and blocks changed since, so a fake block can be put back.
     chunks: HashMap<(i32, i32), Vec<u8>>,
@@ -208,6 +221,10 @@ impl Relay {
             last_move: Instant::now(),
             on_ground: true,
             sequence: 0,
+            level: String::new(),
+            debug_counts: Default::default(),
+            debug_at: Instant::now(),
+            keep_sections: 24,
             containers,
             chunks: HashMap::new(),
             changed: HashMap::new(),
@@ -276,11 +293,30 @@ impl Relay {
         let dim_name = r.java_string().ok()?.to_string();
         r.bytes(8).ok()?; // hashed seed
         let mode = r.u8().ok()?;
+        self.enter_level(dim_type, &dim_name);
+        self.level = dim_name;
+        Some((mode, self.bedrock_dim))
+    }
+
+    /// Set the section layout and Bedrock dimension for a Java level.
+    fn enter_level(&mut self, dim_type: i32, dim_name: &str) {
         let (min_y, height) = self.b.dims.get(&dim_type).map(|d| (d.1, d.2)).unwrap_or((-64, 384));
         self.min_y = min_y;
         self.sections = (height / 16).max(1) as usize;
-        self.bedrock_dim = bedrock_dimension(&dim_name);
-        Some((mode, self.bedrock_dim))
+        match self.b.dimensions.by_name(dim_name) {
+            Some(l) => {
+                self.bedrock_dim = l.bedrock;
+                self.keep_sections = self.b.dimensions.bedrock_sections(l);
+            }
+            None => {
+                self.bedrock_dim = bedrock_dimension(dim_name);
+                self.keep_sections = match self.bedrock_dim {
+                    1 => 8,
+                    2 => 16,
+                    _ => 24,
+                };
+            }
+        }
     }
 
     fn confirm_teleport(&self, id: i32, pos: (f64, f64, f64), yaw: f32, pitch: f32) {
@@ -322,6 +358,14 @@ impl Relay {
     }
 
     fn from_java(&mut self, ss: &mut Session, name: &str, p: &[u8]) {
+        if std::env::var("AB_DEBUG").is_ok() {
+            *self.debug_counts.entry(name.to_string()).or_insert(0) += 1;
+            if self.debug_at.elapsed() > Duration::from_secs(5) {
+                eprintln!("{}: Java packets in the last 5 s: {:?}", ss.who, self.debug_counts);
+                self.debug_counts.clear();
+                self.debug_at = Instant::now();
+            }
+        }
         match name {
             "level_chunk_with_light" => {
                 if p.len() >= 8 {
@@ -382,7 +426,20 @@ impl Relay {
                 let _flags = r.u8();
                 let id = r.java_varint().unwrap_or(0);
                 self.confirm_teleport(id, (x, y, z), yaw, pitch);
-                ss.send_raw(vec![Packet { id: ss.s.id("MovePlayer").unwrap(), payload: move_player((x as f32, y as f32 + 1.62, z as f32), pitch, yaw) }]);
+                ss.send(&[(
+                    "MovePlayer",
+                    json!({
+                        "Player Runtime ID": {"Actor Runtime ID": 1},
+                        "Position": {"X": x, "Y": y + 1.62, "Z": z},
+                        "Rotation": {"X": pitch, "Y": yaw},
+                        "Y-Head Rotation": yaw,
+                        "Position Mode": 1, // reset
+                        "On Ground": false,
+                        "Riding Runtime ID": {"Actor Runtime ID": 0},
+                        "Teleport Data": null,
+                        "Tick": {"Input tick": 0},
+                    }),
+                )]);
             }
             "player_chat" => {
                 if let Some((name, text)) = player_chat(p) {
@@ -399,6 +456,28 @@ impl Relay {
                 let _ = ab_java::chunk::skip_network_nbt(&mut r);
                 let name = nbt_text(&p[ns..r.position()]);
                 ss.send(&[("Text", json!({"Localize?": false, "Body": {"variant": 1, "value": {"Message Type": "chat", "Player Name": name, "Message": text}}}))]);
+            }
+            "respawn" => {
+                let mut r = Reader::new(p);
+                let dim_type = r.java_varint().unwrap_or(0);
+                let dim_name = r.java_string().unwrap_or("").to_string();
+                let before = self.bedrock_dim;
+                let level_before = self.level.clone();
+                self.enter_level(dim_type, &dim_name);
+                self.level = dim_name.clone();
+                if before != self.bedrock_dim || level_before != dim_name {
+                    // A new world: Bedrock changes dimension and waits for its chunks.
+                    self.chunks.clear();
+                    self.changed.clear();
+                    self.ents.clear(ss);
+                    self.spawned = false;
+                    let (x, y, z) = self.feet;
+                    ss.send(&[(
+                        "ChangeDimension",
+                        json!({"Dimension ID": {"value": self.bedrock_dim}, "Position": {"X": x as f32 + 0.5, "Y": y as f32 + 1.62, "Z": z as f32 + 0.5}, "Respawn": false}),
+                    )]);
+                    eprintln!("{}: to {dim_name} (Bedrock dimension {}).", ss.who, self.bedrock_dim);
+                }
             }
             "system_chat" => {
                 let overlay = p.last().copied().unwrap_or(0) == 1;
@@ -479,13 +558,9 @@ impl Relay {
                 return;
             }
         };
-        // Bedrock's Nether is 0..128 and its End 0..256; the Overworld matches Java's -64..320.
-        let keep = match self.bedrock_dim {
-            1 => 8,
-            2 => 16,
-            _ => 24,
-        }
-        .min(col.sections.len());
+        // Bedrock's Nether is 0..128 and its End 0..256; the Overworld matches Java's -64..320;
+        // a custom dimension keeps every section.
+        let keep = self.keep_sections.min(col.sections.len());
         let used = col.sections[..keep].iter().rposition(|s| s.block_count > 0 || s.states.iter().any(|&x| x != 0)).map(|i| i + 1).unwrap_or(0);
         let mut sections = Vec::with_capacity(used);
         for s in &col.sections[..used] {
@@ -502,17 +577,14 @@ impl Relay {
         }
         let biomes: Vec<Vec<i32>> =
             col.sections[..keep].iter().map(|s| s.biomes.iter().map(|&b| self.b.biome_table.get(b)).collect()).collect();
-        let payload = world::chunk_payload_biomes(&sections, self.min_y.max(-64) >> 4, &biomes, self.b.biome_table.plains, self.bedrock_sections());
+        let first = if self.bedrock_dim >= 10 { self.min_y.max(-512) } else { self.min_y.max(-64) } >> 4;
+        let payload = world::chunk_payload_biomes(&sections, first, &biomes, self.b.biome_table.plains, self.bedrock_sections());
         let pk = Packet { id: ss.s.id("LevelChunk").unwrap(), payload: level_chunk(col.x, col.z, self.bedrock_dim, sections.len() as u32, &payload) };
         ss.send_raw(vec![pk]);
     }
 
     fn bedrock_sections(&self) -> usize {
-        match self.bedrock_dim {
-            1 => 8,
-            2 => 16,
-            _ => 24,
-        }
+        self.keep_sections
     }
 
     /// Bedrock → Java. Returns true when the packet was handled here.
@@ -744,17 +816,3 @@ impl Relay {
     }
 }
 
-/// MovePlayer in reset mode (no teleport data), written by hand: its teleport block is
-/// conditional on the mode, which the schema doesn't express.
-fn move_player(pos: (f32, f32, f32), pitch: f32, yaw: f32) -> Vec<u8> {
-    let mut w = Writer::new();
-    w.varu64(1); // runtime ID
-    for v in [pos.0, pos.1, pos.2, pitch, yaw, yaw] {
-        w.bytes(&v.to_le_bytes());
-    }
-    w.u8(1); // reset
-    w.u8(0); // not on ground
-    w.varu64(0); // not riding
-    w.varu64(0); // tick
-    w.into_inner()
-}
