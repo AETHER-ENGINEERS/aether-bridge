@@ -137,6 +137,45 @@ pub fn chunk_payload_from(sections: &[Section], first: i32, biome: i32, total: u
     w.into_inner()
 }
 
+/// Like [`chunk_payload_from`], with biomes per section: each entry is 64 biome IDs for the
+/// section's 4×4×4 cells, index `(y << 4) | (z << 2) | x` (Java's order). Sections past the list
+/// get `fill`.
+pub fn chunk_payload_biomes(sections: &[Section], first: i32, biomes: &[Vec<i32>], fill: i32, total: usize) -> Vec<u8> {
+    let mut w = Writer::new();
+    for (i, s) in sections.iter().enumerate() {
+        w.u8(9);
+        w.u8(1);
+        w.u8((first + i as i32) as i8 as u8);
+        s.write_storage(&mut w);
+    }
+    for i in 0..total {
+        match biomes.get(i) {
+            Some(cells) if cells.iter().any(|&b| b != cells[0]) => {
+                // Bedrock stores a biome per block: spread each 4×4×4 cell over its 64 blocks.
+                let mut sec = Section::filled(cells[0]);
+                for x in 0..16 {
+                    for z in 0..16 {
+                        for y in 0..16 {
+                            sec.set(x, y, z, cells[((y >> 2) << 4) | ((z >> 2) << 2) | (x >> 2)]);
+                        }
+                    }
+                }
+                sec.write_storage(&mut w);
+            }
+            Some(cells) => {
+                w.u8(1);
+                w.vari32(cells[0]);
+            }
+            None => {
+                w.u8(1);
+                w.vari32(fill);
+            }
+        }
+    }
+    w.u8(0);
+    w.into_inner()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

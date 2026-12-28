@@ -3,6 +3,6 @@
   "package": "dev.aetherengineers.companion.mixin",
   "compatibilityLevel": "JAVA_21",
   "minVersion": "0.8",
-  "mixins": ["ConnectionMixin", "HandshakeMixin", "LoginMixin", "NegotiationMixin", "SendMixin", "DataMapsMixin", "EnumsMixin", "FeatureFlagsMixin"],
+  "mixins": ["ConnectionMixin", "HandshakeMixin", "LoginMixin", "NegotiationMixin", "SendMixin", "DataMapsMixin", "EnumsMixin", "FeatureFlagsMixin", "ChatMixin"],
   "injectors": { "defaultRequire": 1 }
 }

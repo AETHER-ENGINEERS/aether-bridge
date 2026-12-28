@@ -33,8 +33,13 @@ join from a real Bedrock client.*
 server with Create, Mekanism, MineColonies and AutoModpack, logs in through the companion, and spawns in the real world with
 translated chunks. Built: Java 767 login, compression, configuration (known packs, keep-alives), play; chunks (paletted
 sections, 82,194 block states), block updates, teleports both ways, movement, system chat, time, game mode, commands. Vanilla
-blocks: 26,643 of 26,684 Java states map to a real Bedrock block; mod blocks are stone stand-ins until Phase 3. Not yet:
-entities, inventories, breaking and placing, chat from Bedrock, biomes, lighting checks.*
+blocks: 26,643 of 26,684 Java states map to a real Bedrock block; mod blocks are stone stand-ins until Phase 3.*
+
+*Since then (2026-12-28): AutoModpack's login check answered; Xbox Live sign-ins verified; entities (115 Java types as
+themselves, 54 mod types as vanilla stand-ins); the item registry, the player's inventory, armour, off hand and held slot;
+breaking and placing (block actions and item use, with Java's sequence numbers); chat both ways (bridge players' chat is
+unsigned, through the companion); biomes per block. Not yet: open containers (chests, furnaces, mod menus), attacking
+entities, entity metadata (names, babies, armour on others), item names and lore on Bedrock, sounds and particles.*
 - Java 767 codec, offline-mode login, configuration phase, then play.
 - Chunks through the sub-chunk request system, block mapping tables (generated), entities, movement, chat, vanilla
   inventories and crafting.

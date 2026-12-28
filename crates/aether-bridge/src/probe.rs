@@ -166,6 +166,8 @@ pub fn run(host: Option<String>) {
                                 if v["Status"] == "PlayerSpawn" && spawned_at.is_none() {
                                     println!("{step}. spawn: after {chunks} chunks; listening 6 s more");
                                     spawned_at = Some(Instant::now());
+                                    let hello = json!({"Localize?": false, "Body": {"variant": 1, "value": {"Message Type": "chat", "Player Name": "probe", "Message": "hello from the probe"}}});
+                                    out_queue.push(framing.encode(&[pkt("Text", hello)]));
                                 }
                             }
                             _ => {}

@@ -585,3 +585,25 @@ mod tests {
         assert_eq!(s.encode("StartGame", &v).unwrap(), b);
     }
 }
+
+#[cfg(test)]
+mod auth_input_tests {
+    use super::*;
+
+    #[test]
+    fn player_auth_input_with_block_action_round_trips() {
+        let Ok(d) = std::env::var("AB_PROTOCOL_DOCS") else { return };
+        let s = Schemas::open(d).unwrap();
+        let v = json!({
+            "Player Rotation": {"X": 10.0, "Y": 90.0},
+            "Position": {"X": 1.5, "Y": 70.62, "Z": -2.5},
+            "Player Block Actions": [{"Player Action Type": "StartDestroyBlock", "Position": {"X": 1, "Y": 69, "Z": -3}, "Facing": 1}],
+        });
+        let b = s.encode("PlayerAuthInput", &v).unwrap();
+        // Rotation and position lead the packet, as the bridge reads them.
+        assert_eq!(f32::from_le_bytes(b[8..12].try_into().unwrap()), 1.5);
+        let back = s.decode("PlayerAuthInput", &b).unwrap();
+        assert_eq!(back["Player Block Actions"][0]["Player Action Type"], "StartDestroyBlock");
+        assert_eq!(back["Player Block Actions"][0]["Position"]["Y"], 69);
+    }
+}

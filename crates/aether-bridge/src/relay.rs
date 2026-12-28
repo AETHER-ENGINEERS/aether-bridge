@@ -28,6 +28,7 @@ pub struct Bridge {
     pub keys: crate::auth::Keys,
     pub entities: crate::entities::EntityTable,
     pub items: ab_translate::items::ItemTable,
+    pub biome_table: ab_translate::biomes::BiomeTable,
     /// Registry ID of `minecraft:custom_data`, the one component the companion sends bridge players.
     pub custom_data_type: i32,
 }
@@ -59,7 +60,8 @@ impl Bridge {
             .find(|c| c["name"] == "minecraft:custom_data")
             .and_then(|c| c["id"].as_i64())
             .ok_or("the export has no minecraft:custom_data component type: update the companion")? as i32;
-        Ok(Bridge { java, blocks, block_states, biomes, dims, keys: crate::auth::Keys::load(), entities, items, custom_data_type })
+        let biome_table = ab_translate::biomes::BiomeTable::build(&export.join("biomes.json"), &bedrock_blocks.with_file_name("mojang-biomes.json"))?;
+        Ok(Bridge { java, blocks, block_states, biomes, dims, keys: crate::auth::Keys::load(), entities, items, biome_table, custom_data_type })
     }
 }
 
@@ -85,6 +87,9 @@ pub struct Relay {
     on_ground: bool,
     ents: crate::entities::Entities,
     inv: crate::inventory::Inventory,
+    /// Java's block-change sequence (acknowledged by the server).
+    sequence: i32,
+    auth_input_warned: bool,
 }
 
 fn game_type(mode: u8) -> &'static str {
@@ -120,6 +125,8 @@ impl Relay {
             last_move: Instant::now(),
             on_ground: true,
             ents: crate::entities::Entities::default(),
+            sequence: 0,
+            auth_input_warned: false,
         }
     }
 
@@ -275,6 +282,22 @@ impl Relay {
                 self.confirm_teleport(id, (x, y, z), yaw, pitch);
                 ss.send_raw(vec![Packet { id: ss.s.id("MovePlayer").unwrap(), payload: move_player((x as f32, y as f32 + 1.62, z as f32), pitch, yaw) }]);
             }
+            "player_chat" => {
+                if let Some((name, text)) = player_chat(p) {
+                    ss.send(&[("Text", json!({"Localize?": false, "Body": {"variant": 1, "value": {"Message Type": "chat", "Player Name": name, "Message": text}}}))]);
+                }
+            }
+            "disguised_chat" => {
+                let mut r = Reader::new(p);
+                let start = r.position();
+                let _ = ab_java::chunk::skip_network_nbt(&mut r);
+                let text = nbt_text(&p[start..r.position()]);
+                let _ = r.java_varint();
+                let ns = r.position();
+                let _ = ab_java::chunk::skip_network_nbt(&mut r);
+                let name = nbt_text(&p[ns..r.position()]);
+                ss.send(&[("Text", json!({"Localize?": false, "Body": {"variant": 1, "value": {"Message Type": "chat", "Player Name": name, "Message": text}}}))]);
+            }
             "system_chat" => {
                 let overlay = p.last().copied().unwrap_or(0) == 1;
                 let text = nbt_text(&p[..p.len().saturating_sub(1)]);
@@ -337,7 +360,9 @@ impl Relay {
             }
             sections.push(sec);
         }
-        let payload = world::chunk_payload_from(&sections, self.min_y.max(-64) >> 4, world::BIOME_PLAINS, self.bedrock_sections());
+        let biomes: Vec<Vec<i32>> =
+            col.sections[..keep].iter().map(|s| s.biomes.iter().map(|&b| self.b.biome_table.get(b)).collect()).collect();
+        let payload = world::chunk_payload_biomes(&sections, self.min_y.max(-64) >> 4, &biomes, self.b.biome_table.plains, self.bedrock_sections());
         let pk = Packet { id: ss.s.id("LevelChunk").unwrap(), payload: level_chunk(col.x, col.z, self.bedrock_dim, sections.len() as u32, &payload) };
         ss.send_raw(vec![pk]);
     }
@@ -364,6 +389,20 @@ impl Relay {
                     self.last_move = Instant::now();
                     self.send_move((x as f64, y as f64 - 1.62, z as f64), yaw, pitch, self.on_ground);
                 }
+                match ss.s.decode("PlayerAuthInput", p) {
+                    Ok(v) => self.actions(&v, yaw, pitch),
+                    Err(e) if !self.auth_input_warned => {
+                        self.auth_input_warned = true;
+                        eprintln!("{}: can't read PlayerAuthInput past movement ({e}); breaking and placing won't reach the server.", ss.who);
+                    }
+                    Err(_) => {}
+                }
+                true
+            }
+            "Animate" => {
+                let mut w = Writer::new();
+                w.java_varint(0);
+                self.out.send("swing", &w.into_inner());
                 true
             }
             "Text" => {
@@ -374,10 +413,16 @@ impl Relay {
                     w.java_string(cmd);
                     self.out.send("chat_command", &w.into_inner());
                 } else if !msg.is_empty() {
-                    ss.send(&[(
-                        "Text",
-                        json!({"Localize?": false, "Body": {"variant": 0, "value": {"Message Type": "raw", "Message": "Chat from Bedrock isn't bridged yet; commands (/...) are."}}}),
-                    )]);
+                    // Unsigned chat (the companion takes it unsigned from bridge players).
+                    let mut w = Writer::new();
+                    w.java_string(&msg.chars().take(256).collect::<String>());
+                    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+                    w.bytes(&now.to_be_bytes());
+                    w.bytes(&rand::random::<i64>().to_be_bytes());
+                    w.u8(0); // no signature
+                    w.java_varint(0); // last-seen offset
+                    w.bytes(&[0, 0, 0]); // last-seen acknowledgements (20 bits)
+                    self.out.send("chat", &w.into_inner());
                 }
                 true
             }
@@ -403,6 +448,113 @@ impl Relay {
                 true
             }
             _ => false,
+        }
+    }
+}
+
+/// `player_chat` (1.21.1): sender, index, optional signature, body (message, time, salt, previous
+/// signatures), optional unsigned content, filter, chat type, sender name, optional target. Returns
+/// (sender name, text), preferring the unsigned content when the server sent one.
+fn player_chat(p: &[u8]) -> Option<(String, String)> {
+    let mut r = Reader::new(p);
+    r.bytes(16).ok()?;
+    r.java_varint().ok()?;
+    if r.u8().ok()? == 1 {
+        r.bytes(256).ok()?;
+    }
+    let mut text = r.java_string().ok()?.to_string();
+    r.bytes(16).ok()?; // timestamp, salt
+    let n = r.java_varint().ok()?;
+    for _ in 0..n {
+        if r.java_varint().ok()? == 0 {
+            r.bytes(256).ok()?;
+        }
+    }
+    if r.u8().ok()? == 1 {
+        let s = r.position();
+        ab_java::chunk::skip_network_nbt(&mut r).ok()?;
+        text = nbt_text(&p[s..r.position()]);
+    }
+    if r.java_varint().ok()? == 2 {
+        let longs = r.java_varint().ok()?.max(0) as usize;
+        r.bytes(longs * 8).ok()?;
+    }
+    let chat_type = r.java_varint().ok()?;
+    if chat_type == 0 {
+        return Some(("?".into(), text)); // an inline chat type: rare, not read here
+    }
+    let s = r.position();
+    ab_java::chunk::skip_network_nbt(&mut r).ok()?;
+    Some((nbt_text(&p[s..r.position()]), text))
+}
+
+fn block_pos(v: &Value) -> (i32, i32, i32) {
+    let g = |k: &str| v[k].as_i64().unwrap_or(0) as i32;
+    (g("X"), g("Y"), g("Z"))
+}
+
+fn packed(p: (i32, i32, i32)) -> i64 {
+    ((p.0 as i64 & 0x3FF_FFFF) << 38) | ((p.2 as i64 & 0x3FF_FFFF) << 12) | (p.1 as i64 & 0xFFF)
+}
+
+impl Relay {
+    fn next_sequence(&mut self) -> i32 {
+        self.sequence += 1;
+        self.sequence
+    }
+
+    /// Block actions and item use from a decoded PlayerAuthInput → Java.
+    fn actions(&mut self, v: &Value, yaw: f32, pitch: f32) {
+        for a in v["Player Block Actions"].as_array().into_iter().flatten() {
+            let kind = a["Player Action Type"].as_str().unwrap_or("");
+            let status = match kind {
+                "StartDestroyBlock" | "CreativeDestroyBlock" => 0,
+                "AbortDestroyBlock" => 1,
+                "StopDestroyBlock" | "PredictDestroyBlock" => 2,
+                _ => continue,
+            };
+            let pos = block_pos(&a["Position"]);
+            let face = a["Facing"].as_i64().unwrap_or(1).clamp(0, 5) as u8;
+            let seq = self.next_sequence();
+            let mut w = Writer::new();
+            w.java_varint(status);
+            w.bytes(&packed(pos).to_be_bytes());
+            w.u8(face);
+            w.java_varint(seq);
+            self.out.send("player_action", &w.into_inner());
+        }
+        let t = &v["Item Use Transaction"]["Item Use Transaction"];
+        if t.is_null() {
+            return;
+        }
+        match t["Action Type"].as_str().unwrap_or("") {
+            "Place" => {
+                let pos = block_pos(&t["Position"]);
+                let face = t["Face"].as_i64().unwrap_or(1).clamp(0, 5) as i32;
+                let c = &t["Click Position"];
+                let f = |k: &str| c[k].as_f64().unwrap_or(0.5) as f32;
+                let seq = self.next_sequence();
+                let mut w = Writer::new();
+                w.java_varint(0); // main hand
+                w.bytes(&packed(pos).to_be_bytes());
+                w.java_varint(face);
+                for x in [f("X"), f("Y"), f("Z")] {
+                    w.bytes(&x.to_be_bytes());
+                }
+                w.u8(0); // not inside the block
+                w.java_varint(seq);
+                self.out.send("use_item_on", &w.into_inner());
+            }
+            "Use" => {
+                let seq = self.next_sequence();
+                let mut w = Writer::new();
+                w.java_varint(0);
+                w.java_varint(seq);
+                w.bytes(&yaw.to_be_bytes());
+                w.bytes(&pitch.to_be_bytes());
+                self.out.send("use_item", &w.into_inner());
+            }
+            _ => {}
         }
     }
 }

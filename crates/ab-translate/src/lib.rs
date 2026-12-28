@@ -3,6 +3,7 @@
 //! Java and Bedrock each decode into these types and encode from them; per-mod translators
 //! (`mods::<modid>`) work only on this model, never on packets.
 
+pub mod biomes;
 pub mod blocks;
 pub mod items;
 
