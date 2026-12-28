@@ -1,0 +1,40 @@
+// Aether Companion: the small NeoForge 1.21.1 mod on the Java server that Aether Bridge talks to.
+// AETHER-ENGINEERS multiversal license: see LICENSE.md at the repository root.
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev' version '2.0.152'
+}
+
+version = mod_version
+group = mod_group_id
+base { archivesName = mod_id }
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+neoForge {
+    version = project.neo_version
+    runs {
+        server {
+            server()
+            programArgument '--nogui'
+        }
+        configureEach { jvmArgument '-XX:ActiveProcessorCount=2' }
+    }
+    mods { "${mod_id}" { sourceSet(sourceSets.main) } }
+}
+
+tasks.named('processResources', ProcessResources) {
+    from(file('../LICENSE.md')) { into 'META-INF' }
+}
+
+var generateModMetadata = tasks.register('generateModMetadata', ProcessResources) {
+    var props = [minecraft_version: minecraft_version, minecraft_version_range: minecraft_version_range, neo_version: neo_version,
+                 loader_version_range: loader_version_range, mod_id: mod_id, mod_name: mod_name, mod_license: mod_license, mod_version: mod_version]
+    inputs.properties props
+    expand props
+    from 'src/main/templates'
+    into 'build/generated/sources/modMetadata'
+}
+sourceSets.main.resources.srcDir generateModMetadata
+neoForge.ideSyncTask generateModMetadata
+
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }

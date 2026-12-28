@@ -1,11 +1,29 @@
-# aether-companion
+# Aether Companion
 
-A small NeoForge 1.21.1 server-side mod (Java 21): the bridge's eyes inside the server (docs/DESIGN.md §1 and §4.1).
+A small NeoForge 1.21.1 mod for the Java server (Java 21): the bridge's helper inside the server (docs/DESIGN.md §1, §2
+and §4.1). Java players don't need it: it's marked so clients with or without it can join.
 
-- At startup it writes the content manifest: registries, block states and shapes, resolved models, textures, menus and entity
-  models, one file per mod. Mod jars' client assets are read as files, never loaded as classes.
-- At runtime it streams the state vanilla packets can't carry (contraption block snapshots, colony data for forms) to the
-  bridge over its own channel.
-- It checks the bridge's shared secret at login, so no one can bypass the bridge and claim a name.
+What it does now (0.1.0):
 
-Scaffolded in Phase 3 (docs/ROADMAP.md). No code yet.
+- **Lets bridge players in.** The bridge adds a token to the handshake's host name: `AB1|name|xuid|time|nonce|HMAC`, signed
+  with the companion's secret. A valid token (within two minutes, never reused) skips Mojang's session check for that
+  connection, so the server keeps `online-mode=true` for Java players. The player gets UUID `0:xuid` and a name with a prefix
+  (default `.`, set in `settings.properties`).
+- **Lets bridge players past NeoForge's checks for NeoForge clients.** The bridge isn't a NeoForge client: it gets every ID it
+  needs from the export below, and translates what the server sends. For bridge connections only, the companion passes
+  channel negotiation, the mandatory data-map, extensible-enum and feature-flag checks, and drops mod payloads on channels the
+  bridge doesn't have. Java players go through every check as before.
+- **Exports the server's registries** at each start, to `aether-companion/export/`: every block state with its ID, block and
+  properties (modded ones included), items, entity types, biomes and dimension types.
+
+Files, in `aether-companion/` in the server folder:
+
+- `secret.txt`: made on first start. Give it to the bridge (point `AB_COMPANION_DIR` at this folder, or copy the file into
+  the bridge's own vault). Keep it private: with it, anyone who can reach the server could log in as any bridge player.
+- `settings.properties`: `namePrefix`.
+- `export/`: rewritten on every start.
+
+Build: `gradlew build` (Java 21; the first build sets up NeoForge and takes a while). The jar is `build/libs/`.
+
+Next (docs/ROADMAP.md Phase 3): models, textures, menus and entity models for the add-on generator; a channel for state
+vanilla packets can't carry (contraptions, colony data).

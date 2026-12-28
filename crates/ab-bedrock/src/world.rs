@@ -114,16 +114,22 @@ impl Section {
     }
 }
 
-/// Serialize a chunk column: `sections` from the bottom (index 0 = y −64), biomes for all 24.
+/// Serialize an Overworld chunk column: `sections` from the bottom (index 0 = y −64).
 pub fn chunk_payload(sections: &[Section], biome: i32) -> Vec<u8> {
+    chunk_payload_from(sections, OVERWORLD_MIN_Y >> 4, biome, OVERWORLD_SECTIONS)
+}
+
+/// Serialize a chunk column whose lowest section has index `first` (y / 16), with biomes for all
+/// `total` sections of the dimension.
+pub fn chunk_payload_from(sections: &[Section], first: i32, biome: i32, total: usize) -> Vec<u8> {
     let mut w = Writer::new();
     for (i, s) in sections.iter().enumerate() {
         w.u8(9);
         w.u8(1);
-        w.u8(((OVERWORLD_MIN_Y >> 4) + i as i32) as i8 as u8);
+        w.u8((first + i as i32) as i8 as u8);
         s.write_storage(&mut w);
     }
-    for _ in 0..OVERWORLD_SECTIONS {
+    for _ in 0..total {
         w.u8(1); // 0 bits per entry, runtime flag: one palette value
         w.vari32(biome);
     }

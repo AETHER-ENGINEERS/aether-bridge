@@ -29,6 +29,12 @@ join from a real Bedrock client.*
   on both the Xbox and the PS5.
 
 ## Phase 2: vanilla Java world (March to May)
+*Status (2026-12-28): the path works end to end. A Bedrock client (our probe) joins through the bridge to a NeoForge 21.1.269
+server with Create, Mekanism, MineColonies and AutoModpack, logs in through the companion, and spawns in the real world with
+translated chunks. Built: Java 767 login, compression, configuration (known packs, keep-alives), play; chunks (paletted
+sections, 82,194 block states), block updates, teleports both ways, movement, system chat, time, game mode, commands. Vanilla
+blocks: 26,643 of 26,684 Java states map to a real Bedrock block; mod blocks are stone stand-ins until Phase 3. Not yet:
+entities, inventories, breaking and placing, chat from Bedrock, biomes, lighting checks.*
 - Java 767 codec, offline-mode login, configuration phase, then play.
 - Chunks through the sub-chunk request system, block mapping tables (generated), entities, movement, chat, vanilla
   inventories and crafting.

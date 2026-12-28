@@ -9,8 +9,10 @@
 //! Mojang's protocol schemas are read from `AB_PROTOCOL_DOCS` (the `json/` folder of a local copy
 //! of Mojang/bedrock-protocol-docs).
 
+mod java;
 mod listen;
 mod probe;
+mod relay;
 mod serve;
 mod session;
 
@@ -43,6 +45,19 @@ fn main() {
             }
         }
         Some("listen") => listen::run(),
+        Some("blocks") if args.len() == 3 => {
+            let t = ab_translate::blocks::BlockTable::build(args[1].as_ref(), args[2].as_ref()).expect("block table");
+            println!(
+                "{} Java states: {} same name, {} renamed, {} stand-ins",
+                t.ids.len(),
+                t.exact_name,
+                t.renamed,
+                t.stand_in
+            );
+            for (name, n) in &t.missing {
+                println!("  stand-in: {name} ({n} states)");
+            }
+        }
         Some("probe") => probe::run(args.get(1).cloned()),
         Some("serve") => serve::run(serve::Config {
             server_name: std::env::var("AB_SERVER_NAME").unwrap_or_else(|_| "Aether Bridge".into()),

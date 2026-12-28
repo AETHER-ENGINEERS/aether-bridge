@@ -6,3 +6,9 @@
 # The generated pack is built from the server's own mod jars; mod assets are their authors'.
 /out/
 /export/
+
+# Companion (Gradle)
+companion/build/
+companion/.gradle/
+companion/run/
+companion/runs/

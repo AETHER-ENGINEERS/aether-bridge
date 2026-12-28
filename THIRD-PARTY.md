@@ -14,8 +14,13 @@ when the dependency is added. None is vendored or copied into our sources.
 | [rand](https://github.com/rust-random/rand) | MIT OR Apache-2.0 | network IDs and nonces | 2026-12-27 |
 | [base64](https://github.com/marshallpierce/rust-base64) | MIT OR Apache-2.0 | reading login tokens | 2026-12-27 |
 
-Their own dependencies come through Cargo with their licences in `Cargo.lock`'s crates. Planned: snap for snappy batches;
-in the companion, NeoForge (LGPL-2.1) as the platform it runs on.
+| [Gradle wrapper](https://github.com/gradle/gradle) | Apache-2.0 | building the companion (`companion/gradle/wrapper`) | 2026-12-28 |
 
-**Not included:** Mojang's protocol schemas (Mojang/bedrock-protocol-docs, "(c) Mojang AB. All rights reserved", under the
+The companion compiles against NeoForge (LGPL-2.1) and uses its Mixin (MIT); both come from the server at runtime and
+aren't shipped in the jar.
+
+Their own dependencies come through Cargo with their licences in `Cargo.lock`'s crates. Planned: snap for snappy batches.
+
+**Not included:** Mojang's data: the Java packet report (made by the server jar), Bedrock's block metadata
+(Mojang/bedrock-samples) and the protocol schemas (Mojang/bedrock-protocol-docs, "(c) Mojang AB. All rights reserved", under the
 Minecraft EULA). The bridge reads a copy you download yourself; see the README.

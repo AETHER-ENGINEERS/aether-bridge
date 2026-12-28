@@ -49,8 +49,48 @@ fn local_ip_toward(peer: IpAddr) -> IpAddr {
         .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST))
 }
 
+/// Bridge mode when `AB_JAVA_SERVER` is set: the companion's folder (`AB_COMPANION_DIR`, holding
+/// `secret.txt` and `export/`), Mojang's Java packet report (`AB_JAVA_REPORTS`, the `packets.json`)
+/// and Mojang's Bedrock block metadata (`AB_BEDROCK_BLOCKS`, the `mojang-blocks.json`).
+fn load_bridge() -> Option<Arc<crate::relay::Bridge>> {
+    let server = std::env::var("AB_JAVA_SERVER").ok()?;
+    let need = |k: &str| {
+        std::env::var(k).unwrap_or_else(|_| {
+            eprintln!("Bridge mode needs {k} too (see the README).");
+            std::process::exit(2)
+        })
+    };
+    let dir = std::path::PathBuf::from(need("AB_COMPANION_DIR"));
+    let secret_hex = std::fs::read_to_string(dir.join("secret.txt")).unwrap_or_else(|e| {
+        eprintln!("Can't read the companion's secret.txt: {e}");
+        std::process::exit(2)
+    });
+    let secret = ab_bedrock::schema::unhex(secret_hex.trim()).unwrap_or_else(|_| {
+        eprintln!("The companion's secret.txt isn't hex.");
+        std::process::exit(2)
+    });
+    let ids = ab_java::PacketIds::load(need("AB_JAVA_REPORTS")).unwrap_or_else(|e| {
+        eprintln!("Can't read the Java packet report: {e}");
+        std::process::exit(2)
+    });
+    let java = crate::java::JavaConfig { server: server.clone(), secret, ids: Arc::new(ids) };
+    let b = crate::relay::Bridge::load(java, &dir.join("export"), need("AB_BEDROCK_BLOCKS").as_ref()).unwrap_or_else(|e| {
+        eprintln!("Can't load the bridge tables: {e}");
+        std::process::exit(2)
+    });
+    eprintln!(
+        "Bridge mode: Java server {server}; {} block states ({} same name, {} renamed, {} stand-ins).",
+        b.blocks.ids.len(),
+        b.blocks.exact_name,
+        b.blocks.renamed,
+        b.blocks.stand_in
+    );
+    Some(Arc::new(b))
+}
+
 pub fn run(cfg: Config) {
     let schemas = Arc::new(crate::schemas());
+    let bridge = load_bridge();
     if !ab_bedrock::KNOWN_PROTOCOLS.contains(&schemas.protocol) {
         eprintln!("Note: the schemas are for protocol {}, which this build hasn't been checked against.", schemas.protocol);
     }
@@ -139,7 +179,8 @@ pub fn run(cfg: Config) {
                 eprintln!("{from}: join offer, answering ({} bytes).", answer.len());
                 let schemas = schemas.clone();
                 let client = from;
-                std::thread::spawn(move || session::run(peer, schemas, client));
+                let bridge = bridge.clone();
+                std::thread::spawn(move || session::run(peer, schemas, client, bridge));
                 Signal { kind: Kind::ConnectResponse, connection_id: sig.connection_id, data: answer }
             }
             Err(e) => {

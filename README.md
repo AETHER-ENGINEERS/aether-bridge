@@ -47,6 +47,20 @@ If you build on a machine you're also playing or streaming on, run heavy builds 
 3. On a console, phone or PC on the same network: Play → Friends → LAN Games → "Aether Bridge". `AB_SERVER_NAME` changes
    the name.
 
+### Bridge mode (Phase 2: a real Java server)
+
+1. Put the companion (`companion/`, built with `gradlew build`) in the NeoForge server's `mods/` and start the server once.
+   It writes `aether-companion/secret.txt` and `aether-companion/export/`.
+2. Get Mojang's two other data files (also theirs, also kept out of this repo): the Java packet report, made by the 1.21.1
+   server jar (`java -DbundlerMainClass=net.minecraft.data.Main -jar server.jar --reports`, giving `reports/packets.json`),
+   and `metadata/vanilladata_modules/mojang-blocks.json` from Mojang/bedrock-samples.
+3. Set `AB_JAVA_SERVER` (host:port), `AB_COMPANION_DIR` (the server's `aether-companion` folder, or a copy of it),
+   `AB_JAVA_REPORTS` (the `packets.json`) and `AB_BEDROCK_BLOCKS` (the `mojang-blocks.json`), then `serve` as above.
+   Bedrock players join from LAN Games and arrive on the Java server.
+
+AutoModpack: with `requireAutoModpackOnClient: true` it turns away every client without AutoModpack, the bridge included.
+Turn it off (Java players then get its nag message instead), or wait for the bridge to answer AutoModpack's login check.
+
 `aether-bridge probe [host]` plays a client's part against any LAN host and reports each step. `aether-bridge listen` logs
 the decrypted discovery traffic on the network. `aether-bridge decode <Packet> <hex>` decodes one payload.
 

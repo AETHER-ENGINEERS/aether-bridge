@@ -16,6 +16,10 @@ name = "ab-java"
 version = "0.0.1"
 dependencies = [
  "ab-wire",
+ "flate2",
+ "hmac 0.12.1",
+ "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -40,6 +44,7 @@ version = "0.0.1"
 dependencies = [
  "ab-bedrock",
  "ab-java",
+ "serde_json",
 ]
 
 [[package]]
