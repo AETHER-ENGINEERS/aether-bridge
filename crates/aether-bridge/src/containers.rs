@@ -23,6 +23,8 @@ fn bedrock_window(java: i32) -> u32 {
 #[derive(Clone, Copy, PartialEq)]
 enum Ui {
     Merchant,
+    Enchant,
+    Anvil,
     Chest,
     Furnace(u32, &'static str),
     Hopper,
@@ -38,6 +40,8 @@ impl Ui {
             "minecraft:hopper" => Ui::Hopper,
             "minecraft:generic_3x3" => Ui::Dispenser,
             "minecraft:merchant" => Ui::Merchant,
+            "minecraft:enchantment" => Ui::Enchant,
+            "minecraft:anvil" => Ui::Anvil,
             _ => Ui::Chest,
         }
     }
@@ -45,6 +49,8 @@ impl Ui {
     fn container_type(self) -> u32 {
         match self {
             Ui::Merchant => 15,
+            Ui::Enchant => 3,
+            Ui::Anvil => 5,
             Ui::Chest => 0,
             Ui::Furnace(t, _) => t,
             Ui::Hopper => 8,
@@ -55,6 +61,8 @@ impl Ui {
     fn block(self) -> &'static str {
         match self {
             Ui::Merchant | Ui::Chest => "minecraft:chest",
+            Ui::Enchant => "minecraft:enchanting_table",
+            Ui::Anvil => "minecraft:anvil",
             Ui::Furnace(_, b) => b,
             Ui::Hopper => "minecraft:hopper",
             Ui::Dispenser => "minecraft:dispenser",
@@ -64,6 +72,8 @@ impl Ui {
     fn container_name(self) -> &'static str {
         match self {
             Ui::Merchant => "TradeIngredient1Container",
+            Ui::Enchant => "EnchantingInputContainer",
+            Ui::Anvil => "AnvilInputContainer",
             Ui::Chest => "LevelEntityContainer",
             Ui::Furnace(..) => "FurnaceIngredientContainer",
             Ui::Hopper => "LevelEntityContainer",
@@ -94,7 +104,12 @@ pub struct Containers {
     /// The entity the player last used (a villager, a citizen, a shopkeeper), as a Bedrock ID.
     pub last_entity: Option<u64>,
     request_warned: bool,
+    /// Enchanting: the level cost of each of the three choices (Java window properties 0–2).
+    enchant_costs: [i32; 3],
 }
+
+/// Net IDs for enchanting choices (above any trade's).
+const ENCHANT_NET_ID: u32 = 100_000;
 
 fn block_pos(p: (i32, i32, i32)) -> Value {
     json!({"X": p.0, "Y": p.1, "Z": p.2})
@@ -102,7 +117,7 @@ fn block_pos(p: (i32, i32, i32)) -> Value {
 
 impl Containers {
     pub fn new(item_name: Box<dyn Fn(i16) -> String + Send>, java_item: Box<dyn Fn(i32) -> i16 + Send>) -> Containers {
-        Containers { item_name, java_item, open: None, state_id: 0, last_click: None, last_entity: None, request_warned: false }
+        Containers { item_name, java_item, open: None, state_id: 0, last_click: None, last_entity: None, request_warned: false, enchant_costs: [0; 3] }
     }
 
     /// Java → Bedrock. `menu_name` maps a Java menu type ID to its name; `restore` gives the block
@@ -186,6 +201,19 @@ impl Containers {
                 }
                 true
             }
+            "container_set_data" => {
+                // Enchanting table: properties 0–2 are the three choices' level costs.
+                let mut r = Reader::new(p);
+                let window = r.u8().unwrap_or(0) as i32;
+                let prop = r.bytes(2).map(|b| i16::from_be_bytes(b.try_into().unwrap())).unwrap_or(-1);
+                let value = r.bytes(2).map(|b| i16::from_be_bytes(b.try_into().unwrap())).unwrap_or(0);
+                let enchanting = self.open.as_ref().map(|o| o.java == window && o.ui == Ui::Enchant).unwrap_or(false);
+                if enchanting && (0..3).contains(&prop) {
+                    self.enchant_costs[prop as usize] = value as i32;
+                    self.enchant_options(ss);
+                }
+                true
+            }
             "merchant_offers" => {
                 self.trade_screen(ss, p, read_slot);
                 true
@@ -234,6 +262,26 @@ impl Containers {
             ),
         ]);
         open.shown = true;
+    }
+
+    /// The enchanting choices Java offers, as Bedrock's enchant options (Bedrock shows the cost;
+    /// the enchantment itself is decided by the server when chosen).
+    fn enchant_options(&self, ss: &mut Session) {
+        let options: Vec<Value> = self
+            .enchant_costs
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| **c > 0)
+            .map(|(i, &c)| {
+                json!({
+                    "Cost": c.clamp(0, 255),
+                    "Enchants": {"Slot": i as i32, "ItemEnchants": [[], [], []]},
+                    "Enchant Name": format!("Choice {}", i + 1),
+                    "Enchant Net Id": {"Raw Id": ENCHANT_NET_ID + i as u32},
+                })
+            })
+            .collect();
+        ss.send(&[("PlayerEnchantOptions", json!({"Options": options}))]);
     }
 
     /// Java `merchant_offers` → Bedrock's trade screen (UpdateTrade) with the offers as NBT.
@@ -356,8 +404,12 @@ impl Containers {
             (12 | 28 | 29, Some(n)) => Some(if s < 9 { n + 27 + s } else { n + s - 9 }),
             (12 | 28 | 29, None) => Some(if s < 9 { 36 + s } else { s }),
             (6, None) => Some(5 + s),
+            (13, None) if (28..=31).contains(&s) => Some(1 + s - 28), // the inventory's 2×2 crafting grid
+            (60, None) => Some(0),                                    // its result
             (34, None) => Some(45),
             (59, _) => None, // the cursor itself
+            (22, Some(_)) | (0, Some(_)) => Some(0), // enchanting / anvil input
+            (23, Some(_)) | (1, Some(_)) => Some(1), // enchanting lapis / anvil material
             (_, Some(_)) => Some(s),
             _ => None,
         }
@@ -410,10 +462,29 @@ impl Containers {
                             click(s, 0, 0);
                         }
                     }
+                    12 if self.open.as_ref().map(|o| o.ui == Ui::Enchant).unwrap_or(false) => {
+                        // A choice at the enchanting table: Java's menu buttons 0–2.
+                        let button = a.net.saturating_sub(ENCHANT_NET_ID) as i32;
+                        let mut w = Writer::new();
+                        w.java_varint(window);
+                        w.java_varint(button);
+                        out.send("container_button_click", &w.into_inner());
+                        break;
+                    }
+                    15 if self.open.as_ref().map(|o| o.ui == Ui::Anvil).unwrap_or(false) => {
+                        // The anvil's result: rename first if the player typed a name, then take it.
+                        if let Some(name) = req.strings.first() {
+                            let mut w = Writer::new();
+                            w.java_string(name);
+                            out.send("rename_item", &w.into_inner());
+                        }
+                        click(2, 0, 1);
+                        break;
+                    }
                     12 if self.open.as_ref().map(|o| o.ui == Ui::Merchant).unwrap_or(false) => {
                         // A trade: choose it, then take the result into the inventory, once per craft.
                         let mut w = Writer::new();
-                        w.java_varint(a.amount as i32 - 1);
+                        w.java_varint(a.net as i32 - 1);
                         out.send("select_trade", &w.into_inner());
                         for _ in 0..a.times.max(1) {
                             click(2, 0, 1);
@@ -437,8 +508,9 @@ impl Containers {
 
 struct Action {
     kind: u8,
-    /// For crafts: the recipe network ID.
     amount: u8,
+    /// For crafts: the recipe network ID and how many times.
+    net: u32,
     times: u8,
     amount_is_half: bool,
     src: (u8, u8),
@@ -448,6 +520,8 @@ struct Action {
 struct Request {
     id: i32,
     actions: Vec<Action>,
+    /// Text the client sent with the request (an anvil's new name).
+    strings: Vec<String>,
 }
 
 fn zz(r: &mut Reader) -> Option<i32> {
@@ -482,43 +556,49 @@ fn parse_requests(p: &[u8]) -> Option<Vec<Request>> {
                     let amount = r.u8().ok()?;
                     let src = slot_info(&mut r)?;
                     let dst = slot_info(&mut r)?;
-                    Action { kind, amount, times: 1, amount_is_half: false, src, dst }
+                    Action { kind, amount, net: 0, times: 1, amount_is_half: false, src, dst }
                 }
                 2 => {
                     let src = slot_info(&mut r)?;
                     let dst = slot_info(&mut r)?;
-                    Action { kind, amount: 0, times: 1, amount_is_half: false, src, dst }
+                    Action { kind, amount: 0, net: 0, times: 1, amount_is_half: false, src, dst }
                 }
                 3 => {
                     let amount = r.u8().ok()?;
                     let src = slot_info(&mut r)?;
                     r.u8().ok()?;
-                    Action { kind, amount, times: 1, amount_is_half: false, src, dst: (0, 0) }
+                    Action { kind, amount, net: 0, times: 1, amount_is_half: false, src, dst: (0, 0) }
                 }
                 4 | 5 => {
                     let amount = r.u8().ok()?;
                     let src = slot_info(&mut r)?;
-                    Action { kind, amount, times: 1, amount_is_half: false, src, dst: (0, 0) }
+                    Action { kind, amount, net: 0, times: 1, amount_is_half: false, src, dst: (0, 0) }
                 }
                 6 => {
                     r.u8().ok()?;
-                    Action { kind, amount: 0, times: 1, amount_is_half: false, src: (0, 0), dst: (0, 0) }
+                    Action { kind, amount: 0, net: 0, times: 1, amount_is_half: false, src: (0, 0), dst: (0, 0) }
                 }
                 12 | 14 => {
                     let net = r.varu32().ok()?;
                     let times = r.u8().ok()?;
-                    Action { kind, amount: net.min(255) as u8, times, amount_is_half: false, src: (0, 0), dst: (0, 0) }
+                    Action { kind, amount: 0, net, times, amount_is_half: false, src: (0, 0), dst: (0, 0) }
+                }
+                15 => {
+                    let net = r.varu32().ok()?;
+                    r.bytes(4).ok()?; // filtered string index
+                    Action { kind, amount: 0, net, times: 1, amount_is_half: false, src: (0, 0), dst: (0, 0) }
                 }
                 _ => return None, // other crafts: not read yet
             };
             actions.push(a);
         }
-        let strings = r.varu32().ok()?;
-        for _ in 0..strings {
-            r.bedrock_string().ok()?;
+        let n_strings = r.varu32().ok()?;
+        let mut strings = Vec::new();
+        for _ in 0..n_strings {
+            strings.push(r.bedrock_string().ok()?.to_string());
         }
         r.bytes(4).ok()?;
-        out.push(Request { id, actions });
+        out.push(Request { id, actions, strings });
     }
     Some(out)
 }
