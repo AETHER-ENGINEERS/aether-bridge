@@ -69,10 +69,19 @@ pub fn connect(cfg: &JavaConfig, name: &str, xuid: u64) -> io::Result<(JavaOut, 
         match ids.name(State::Login, Dir::Clientbound, id).unwrap_or("") {
             "login_compression" => r.set_threshold(Reader::new(&p).java_varint().unwrap_or(-1)),
             "custom_query" => {
-                let tx = Reader::new(&p).java_varint().unwrap_or(0);
+                let mut q = Reader::new(&p);
+                let tx = q.java_varint().unwrap_or(0);
+                let channel = q.java_string().unwrap_or("").to_string();
+                let at = q.position();
                 let mut a = Writer::new();
                 a.java_varint(tx);
-                a.u8(0); // no answer: not understood
+                match automodpack_answer(&channel, &p[at..]) {
+                    Some(answer) => {
+                        a.u8(1);
+                        a.java_string(&answer);
+                    }
+                    None => a.u8(0), // not understood, as a vanilla client answers
+                }
                 send(&w, State::Login, "custom_query_answer", &a.into_inner())?;
             }
             "game_profile" => {
@@ -141,6 +150,29 @@ pub fn connect(cfg: &JavaConfig, name: &str, xuid: u64) -> io::Result<(JavaOut, 
         }
     });
     Ok((out, rx))
+}
+
+/// AutoModpack's login check (its two login queries, JSON in a string). The handshake gets our
+/// loader and the server's own AutoModpack version back; the data query gets "false": nothing to
+/// install, since a Bedrock player gets content as add-ons, not Java mods. Read from AutoModpack's
+/// behaviour (LGPL-3.0), not its code.
+fn automodpack_answer(channel: &str, payload: &[u8]) -> Option<String> {
+    let text = Reader::new(payload).java_string().ok()?.to_string();
+    match channel {
+        "automodpack:handshake" => {
+            let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+            Some(
+                serde_json::json!({
+                    "loaders": ["neoforge"],
+                    "amVersion": v.get("amVersion").and_then(|x| x.as_str()).unwrap_or(""),
+                    "mcVersion": v.get("mcVersion").and_then(|x| x.as_str()).unwrap_or("1.21.1"),
+                })
+                .to_string(),
+            )
+        }
+        "automodpack:data" => Some("false".into()),
+        _ => None,
+    }
 }
 
 /// Of the packs the server offers, claim only Minecraft's own (a vanilla client has those); the

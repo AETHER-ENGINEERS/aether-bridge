@@ -13,6 +13,8 @@ when the dependency is added. None is vendored or copied into our sources.
 | [socket2](https://github.com/rust-lang/socket2) | MIT OR Apache-2.0 | the shared discovery socket | 2026-12-27 |
 | [rand](https://github.com/rust-random/rand) | MIT OR Apache-2.0 | network IDs and nonces | 2026-12-27 |
 | [base64](https://github.com/marshallpierce/rust-base64) | MIT OR Apache-2.0 | reading login tokens | 2026-12-27 |
+| [rsa](https://github.com/RustCrypto/RSA), [p384](https://github.com/RustCrypto/elliptic-curves) | MIT OR Apache-2.0 | verifying Xbox Live sign-ins | 2026-12-28 |
+| [ureq](https://github.com/algesten/ureq) | MIT OR Apache-2.0 | fetching the sign-in keys | 2026-12-28 |
 
 | [Gradle wrapper](https://github.com/gradle/gradle) | Apache-2.0 | building the companion (`companion/gradle/wrapper`) | 2026-12-28 |
 

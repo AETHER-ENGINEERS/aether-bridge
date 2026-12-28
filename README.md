@@ -58,8 +58,13 @@ If you build on a machine you're also playing or streaming on, run heavy builds 
    `AB_JAVA_REPORTS` (the `packets.json`) and `AB_BEDROCK_BLOCKS` (the `mojang-blocks.json`), then `serve` as above.
    Bedrock players join from LAN Games and arrive on the Java server.
 
-AutoModpack: with `requireAutoModpackOnClient: true` it turns away every client without AutoModpack, the bridge included.
-Turn it off (Java players then get its nag message instead), or wait for the bridge to answer AutoModpack's login check.
+AutoModpack: the bridge answers AutoModpack's login check (its handshake, and "nothing to install"), so a server with
+`requireAutoModpackOnClient: true` keeps that setting for Java players and still lets Bedrock players in.
+
+Sign-ins: in bridge mode the bridge checks each Bedrock player's Xbox Live sign-in (the multiplayer token from Minecraft's
+authorization service, or the older chain rooted in Mojang's key) before vouching for them, and turns away any it can't
+verify. It fetches the signing keys at start, so it needs internet then. `AB_ALLOW_UNVERIFIED=1` lets unverified sign-ins in
+(for tests, or a LAN party with no internet); only set it on a network you trust.
 
 `aether-bridge probe [host]` plays a client's part against any LAN host and reports each step. `aether-bridge listen` logs
 the decrypted discovery traffic on the network. `aether-bridge decode <Packet> <hex>` decodes one payload.

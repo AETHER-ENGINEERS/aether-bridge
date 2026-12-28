@@ -9,6 +9,7 @@
 //! Mojang's protocol schemas are read from `AB_PROTOCOL_DOCS` (the `json/` folder of a local copy
 //! of Mojang/bedrock-protocol-docs).
 
+mod auth;
 mod java;
 mod listen;
 mod probe;

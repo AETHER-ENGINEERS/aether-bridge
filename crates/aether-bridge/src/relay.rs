@@ -24,6 +24,8 @@ pub struct Bridge {
     pub biomes: usize,
     /// Dimension type registry ID → (name, min y, height).
     pub dims: HashMap<i32, (String, i32, i32)>,
+    /// Keys that verify Xbox Live sign-ins.
+    pub keys: crate::auth::Keys,
 }
 
 impl Bridge {
@@ -43,7 +45,7 @@ impl Bridge {
             );
         }
         let block_states = blocks.ids.len();
-        Ok(Bridge { java, blocks, block_states, biomes, dims })
+        Ok(Bridge { java, blocks, block_states, biomes, dims, keys: crate::auth::Keys::load() })
     }
 }
 

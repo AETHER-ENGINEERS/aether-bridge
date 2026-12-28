@@ -135,7 +135,24 @@ fn handle(ss: &mut Session, p: Packet) {
             ss.framing = Framing { compression: Some(Compression::Deflate), threshold: COMPRESSION_THRESHOLD };
         }
         "Login" => {
-            let (name, xuid) = login_identity(&p.payload);
+            let (mut name, mut xuid) = login_identity(&p.payload);
+            if let Some(b) = ss.bridge.clone() {
+                // The Java server sees only who the bridge vouches for, so check the Xbox Live signature.
+                let request = connection_request(&p.payload).unwrap_or_default();
+                match b.keys.verify(&request) {
+                    Ok(id) => {
+                        eprintln!("{}: Xbox Live sign-in verified ({}).", ss.who, id.via);
+                        name = Some(id.name);
+                        xuid = Some(id.xuid);
+                    }
+                    Err(e) if b.keys.allow_unverified => eprintln!("{}: sign-in not verified ({e:?}); let in because AB_ALLOW_UNVERIFIED=1.", ss.who),
+                    Err(e) => {
+                        eprintln!("{}: sign-in not verified ({e:?}); turned away.", ss.who);
+                        ss.disconnect("Aether Bridge couldn't verify your Xbox Live sign-in.");
+                        return;
+                    }
+                }
+            }
             eprintln!("{}: login as {}.", ss.who, name.as_deref().unwrap_or("a player"));
             ss.name = name.unwrap_or_else(|| "Bedrock".into());
             ss.xuid = xuid.unwrap_or_else(|| rand::random::<u64>() >> 8);
@@ -303,6 +320,13 @@ pub fn level_chunk(cx: i32, cz: i32, dimension: i32, count: u32, data: &[u8]) ->
     w.bytes(data);
     w.u8(0); // not a client biome update
     w.into_inner()
+}
+
+/// The connection request string inside a Login payload (after the big-endian protocol).
+fn connection_request(payload: &[u8]) -> Option<Vec<u8>> {
+    let mut r = ab_wire::Reader::new(payload.get(4..)?);
+    let n = r.varu32().ok()? as usize;
+    r.bytes(n).ok().map(<[u8]>::to_vec)
 }
 
 /// The player's display name and XUID from the login request's JWTs (not verified yet: the LAN

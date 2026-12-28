@@ -44,8 +44,10 @@ The bridge also works without the companion on a vanilla server. Modded content 
 - One Bedrock player gets one Java connection. The Java server keeps `online-mode=true` for Java players. The bridge vouches
   for each Bedrock player with a token in the handshake's host name, signed with the companion's secret (HMAC-SHA256, two
   minutes, single use). The companion skips Mojang's session check for a valid token only, so nobody can bypass the bridge and
-  claim a name (companion/README.md). *(Built.)* Still to do: verify the Bedrock login's Xbox-signed JWT chain before
-  vouching, so a device on the LAN can't claim someone else's XUID.
+  claim a name (companion/README.md). *(Built.)* Before vouching, the bridge verifies the Bedrock sign-in: the RS256
+  multiplayer token against the issuer's published keys (issuer, audience, expiry, then the client data's ES384 signature by
+  the token's `cpk`), or the legacy ES384 chain rooted in Mojang's key. Unverified sign-ins are turned away unless the
+  operator sets `AB_ALLOW_UNVERIFIED=1`. *(Built; RESEARCH §3.)*
 - The bridge isn't a NeoForge client. It gets IDs from the companion's export, so for bridge connections the companion passes
   NeoForge's checks for NeoForge clients and drops mod payloads the bridge has no channel for. *(Built.)*
 - Each player gets a stable Java UUID derived from their XUID, plus a name with a prefix that can't clash with Java names (the

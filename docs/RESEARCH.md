@@ -81,6 +81,16 @@ verify** whether NetherNet sessions skip them.
   and after education-edition token bypasses (Geyser PR #6719). **Lesson for us:** strict state-machine gating, with nothing
   handled before the login completes.
 
+- **Verifying the sign-in** (2026-12-28). The connection request is `i32 LE length | JSON | i32 LE length | client data JWT`.
+  The JSON has `AuthenticationType`, `Certificate` (a JSON string holding the legacy `chain`) and `Token`, the multiplayer
+  token. Minecraft's service discovery (`client.discovery.minecraft-services.net/api/v1.0/discovery/MinecraftPE/builds/<version>`,
+  `serviceEnvironments.auth.prod.issuer`) names the issuer `https://authorization.franchise.minecraft-services.net`. Its
+  `/.well-known/openid-configuration` gives a `jwks_uri` with RSA keys (three when checked). Token claims: `xid` (XUID),
+  `xname`, `cpk` (the client's P-384 key, which signs the client data), audience `api://auth-minecraft-services/multiplayer`.
+  Mojang's own docs link the connection-request diagram to a page that returns 404. The format as other servers read it:
+  [gophertunnel login/request.go](https://github.com/Sandertv/gophertunnel/blob/master/minecraft/protocol/login/request.go)
+  (MIT, read for facts).
+
 ## 4. StartGame, blocks, items, chunks
 
 - StartGame (0x0B) fields that matter to us ([minecraft.wiki: Packets](https://minecraft.wiki/w/Bedrock_Edition_protocol/Packets)):
@@ -433,7 +443,8 @@ can't be expressed (LevelChunk's request-mode limit and cache list), the bridge 
 3. The block-hash function and the sub-chunk palette layout: FNV-1a 32 over little-endian NBT `{name, states}` gives the
    known `minecraft:air` hash; states ordering and the palette layout to confirm on a real client.
 4. NeoForge 1.21.1 handshake channels: NeoForge source.
-5. The Login multiplayer-token/OIDC verification path: Mojang docs.
+5. The Login multiplayer-token verification path: answered (§3). Still to check on a real client: which form a LAN join
+   sends (token, chain or both).
 6. Whether Mojang's protocol-docs schemas are licensed for code generation.
 7. Xbox Live session announce (friends-tab joins): the flow and terms of use.
 8. Do clients ever run behaviour-pack scripts when joined to a remote server? Test with BDS.
