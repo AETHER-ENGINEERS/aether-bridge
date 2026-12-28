@@ -151,6 +151,7 @@ impl Relay {
     pub fn new(b: Arc<Bridge>, out: JavaOut, rx: Receiver<JavaEvent>) -> Relay {
         Relay {
             inv: crate::inventory::Inventory::new(b.custom_data_type),
+            ents: crate::entities::Entities::new(b.clone()),
             b,
             out,
             rx,
@@ -162,7 +163,6 @@ impl Relay {
             view: 8,
             last_move: Instant::now(),
             on_ground: true,
-            ents: crate::entities::Entities::default(),
             sequence: 0,
             auth_input_warned: false,
         }
@@ -435,6 +435,28 @@ impl Relay {
                     }
                     Err(_) => {}
                 }
+                true
+            }
+            "InventoryTransaction" => {
+                // Attacking or using an entity: transaction variant 3 (item use on actor).
+                let Ok(v) = ss.s.decode("InventoryTransaction", p) else { return true };
+                if v["Transaction"]["variant"] != 3 {
+                    return true;
+                }
+                let t = &v["Transaction"]["value"];
+                let runtime = t["Runtime Id"]["Actor Runtime ID"].as_u64().unwrap_or(0);
+                let Some(java_id) = runtime.checked_sub(100).map(|x| x as u32 as i32) else { return true };
+                let mut w = Writer::new();
+                w.java_varint(java_id);
+                match t["Action Type"].as_str().unwrap_or("") {
+                    "Attack" => w.java_varint(1),
+                    _ => {
+                        w.java_varint(0); // interact
+                        w.java_varint(0); // main hand
+                    }
+                }
+                w.u8(0); // not sneaking
+                self.out.send("interact", &w.into_inner());
                 true
             }
             "Animate" => {

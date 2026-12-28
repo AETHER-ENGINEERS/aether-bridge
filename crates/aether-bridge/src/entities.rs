@@ -128,6 +128,14 @@ struct Actor {
 pub struct Entities {
     actors: HashMap<i32, Actor>,
     names: HashMap<u128, String>,
+    /// The bridge's tables (items and the custom_data component ID), for equipment and metadata.
+    pub bridge: Option<std::sync::Arc<crate::relay::Bridge>>,
+}
+
+impl Entities {
+    pub fn new(bridge: std::sync::Arc<crate::relay::Bridge>) -> Entities {
+        Entities { bridge: Some(bridge), ..Default::default() }
+    }
 }
 
 fn rid(java_id: i32) -> u64 {
@@ -185,6 +193,8 @@ impl Entities {
                 let (rt, pos, pl, yaw, pitch, head) = (a.runtime, a.pos, a.player, a.yaw, a.pitch, a.head);
                 send_move(ss, rt, pos, pl, pitch, yaw, head, ground, true);
             }
+            "set_entity_data" => self.metadata(ss, p),
+            "set_equipment" => self.equipment(ss, p),
             "rotate_head" => {
                 let mut r = Reader::new(p);
                 let id = r.java_varint().unwrap_or(0);
@@ -238,6 +248,134 @@ impl Entities {
             if actions & 0x20 != 0 && r.u8().unwrap_or(0) == 1 {
                 let _ = ab_java::chunk::skip_network_nbt(&mut r);
             }
+        }
+    }
+
+    /// Java `set_entity_data` → Bedrock SetActorData: name, name shown, baby size, on fire,
+    /// crouching, sprinting, invisible. Java entries are `u8 index | varint serializer | value`,
+    /// ending at 0xFF; we stop at a serializer whose size we don't read (after the ones we need).
+    fn metadata(&mut self, ss: &mut Session, p: &[u8]) {
+        let mut r = Reader::new(p);
+        let id = r.java_varint().unwrap_or(0);
+        let Some(a) = self.actors.get(&id) else { return };
+        let runtime = a.runtime;
+        let (mut flags, mut name, mut show, mut baby) = (None::<u8>, None::<String>, false, false);
+        loop {
+            let Ok(index) = r.u8() else { break };
+            if index == 0xFF {
+                break;
+            }
+            let Ok(kind) = r.java_varint() else { break };
+            let ok = match kind {
+                0 => r.u8().map(|b| if index == 0 { flags = Some(b) }).is_ok(),
+                1 | 12 | 14 | 15 | 20 | 21 | 22 | 24 | 27 | 28 => r.java_varint().is_ok(),
+                2 => r.java_varlong().is_ok(),
+                3 => r.bytes(4).is_ok(),
+                4 => r.java_string().is_ok(),
+                5 | 16 => {
+                    let s = r.position();
+                    let ok = ab_java::chunk::skip_network_nbt(&mut r).is_ok();
+                    let _ = s;
+                    ok
+                }
+                6 => match r.u8() {
+                    Ok(1) => {
+                        let s = r.position();
+                        let ok = ab_java::chunk::skip_network_nbt(&mut r).is_ok();
+                        if index == 2 && ok {
+                            name = Some(crate::java::nbt_text(&p[s..r.position()]));
+                        }
+                        ok
+                    }
+                    Ok(_) => true,
+                    Err(_) => false,
+                },
+                7 => ab_java::slot::read(p, &mut r, self.bridge.as_ref().map(|b| b.custom_data_type).unwrap_or(-1)).is_ok(),
+                8 => r.u8().map(|b| {
+                    if index == 3 {
+                        show = b == 1;
+                    }
+                    if index == 16 {
+                        baby = b == 1;
+                    }
+                }).is_ok(),
+                9 | 29 => r.bytes(12).is_ok(),
+                10 => r.bytes(8).is_ok(),
+                11 => matches!(r.u8(), Ok(0)) || r.bytes(8).is_ok(),
+                13 => matches!(r.u8(), Ok(0)) || r.bytes(16).is_ok(),
+                19 => r.java_varint().is_ok() && r.java_varint().is_ok() && r.java_varint().is_ok(),
+                30 => r.bytes(16).is_ok(),
+                _ => false, // particles, holders: stop here
+            };
+            if !ok {
+                break;
+            }
+        }
+        if flags.is_none() && name.is_none() && !show && !baby {
+            return;
+        }
+        // Bedrock actor flags (bit numbers): 0 on fire, 1 sneaking, 3 sprinting, 5 invisible,
+        // 11 baby, 14 show name, 15 always show name, 35 breathing, 48 has gravity.
+        let f = flags.unwrap_or(0);
+        let mut bits: i64 = (1 << 35) | (1 << 48);
+        for (java, bedrock) in [(0x01u8, 0), (0x02, 1), (0x08, 3), (0x20, 5)] {
+            if f & java != 0 {
+                bits |= 1 << bedrock;
+            }
+        }
+        if baby {
+            bits |= 1 << 11;
+        }
+        if name.is_some() {
+            bits |= 1 << 14;
+            if show {
+                bits |= 1 << 15;
+            }
+        }
+        let mut data = vec![json!({"ID": 0, "Payload": {"variant": 7, "value": {"Value": bits}}})];
+        if let Some(n) = name {
+            data.push(json!({"ID": 4, "Payload": {"variant": 4, "value": {"Value": n}}}));
+        }
+        if baby {
+            data.push(json!({"ID": 38, "Payload": {"variant": 3, "value": {"Value": 0.5}}}));
+        }
+        ss.send(&[("SetActorData", json!({"Target Runtime ID": {"Actor Runtime ID": runtime}, "Actor Data": {"Data": data}}))]);
+    }
+
+    /// Java `set_equipment` → Bedrock armour (MobArmorEquipment) and held item (MobEquipment).
+    /// Entries are `u8 slot (0x80 = more follow) | item`; slots 0 main hand, 1 off hand, 2 feet,
+    /// 3 legs, 4 chest, 5 head, 6 body.
+    fn equipment(&mut self, ss: &mut Session, p: &[u8]) {
+        let Some(bridge) = self.bridge.clone() else { return };
+        let mut r = Reader::new(p);
+        let id = r.java_varint().unwrap_or(0);
+        let Some(a) = self.actors.get(&id) else { return };
+        let runtime = a.runtime;
+        let mut slots = [None::<Value>, None, None, None, None, None, None];
+        loop {
+            let Ok(b) = r.u8() else { break };
+            let Ok(s) = ab_java::slot::read(p, &mut r, bridge.custom_data_type) else { break };
+            let d = crate::inventory::descriptor(bridge.items.get(s.item), s.count);
+            if let Some(x) = slots.get_mut((b & 0x7f) as usize) {
+                *x = Some(d);
+            }
+            if b & 0x80 == 0 {
+                break;
+            }
+        }
+        let empty = crate::inventory::descriptor(0, 0);
+        let g = |i: usize| slots[i].clone().unwrap_or_else(|| empty.clone());
+        if slots[2..].iter().any(Option::is_some) {
+            ss.send(&[(
+                "MobArmorEquipment",
+                json!({"Target Runtime ID": {"Actor Runtime ID": runtime}, "Head": g(5), "Torso": g(4), "Legs": g(3), "Feet": g(2), "Body": g(6)}),
+            )]);
+        }
+        if let Some(main) = slots[0].clone() {
+            ss.send(&[(
+                "MobEquipment",
+                json!({"Target Runtime ID": {"Actor Runtime ID": runtime}, "Item": main, "Slot": 0, "Selected Slot": 0, "Container ID": 0}),
+            )]);
         }
     }
 
