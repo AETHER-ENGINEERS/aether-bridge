@@ -1,0 +1,181 @@
+//! `aether-bridge probe [host]`: play a Bedrock client's part against a NetherNet LAN host (ours
+//! or any other) and report each step. The test harness for Phase 1: discovery, signalling,
+//! WebRTC, then the join sequence up to PlayerSpawn.
+
+use ab_bedrock::Compression;
+use ab_bedrock::batch::{Framing, Packet};
+use ab_nethernet::discovery::{self, Body};
+use ab_nethernet::signal::{Kind, Signal};
+use ab_nethernet::{RELIABLE_CHANNEL, Reassembler, fragment, rtc::FRAGMENT_SIZE};
+use serde_json::json;
+use std::net::{IpAddr, SocketAddr, UdpSocket};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use str0m::change::SdpAnswer;
+use str0m::net::{Protocol, Receive};
+use str0m::{Candidate, Event, Input, Output, RtcConfig};
+
+fn fail(msg: &str) -> ! {
+    eprintln!("probe: {msg}");
+    std::process::exit(1)
+}
+
+pub fn run(host: Option<String>) {
+    let s = crate::schemas();
+    let target: SocketAddr = format!("{}:{}", host.as_deref().unwrap_or("127.0.0.1"), ab_nethernet::LAN_DISCOVERY_PORT)
+        .parse()
+        .unwrap_or_else(|_| fail("bad host"));
+    let disc = UdpSocket::bind("0.0.0.0:0").unwrap();
+    disc.set_broadcast(true).ok();
+    disc.set_read_timeout(Some(Duration::from_millis(200))).ok();
+    let me: u64 = rand::random::<u64>() >> 1;
+    let version = discovery::VERSION_26_70;
+
+    // 1. Discovery.
+    let req = discovery::Packet { sender: me, version, body: Body::Request }.seal();
+    let mut buf = [0u8; 4096];
+    let (host_id, card) = (0..25)
+        .find_map(|_| {
+            disc.send_to(&req, target).ok()?;
+            let (n, _) = disc.recv_from(&mut buf).ok()?;
+            match discovery::Packet::open(&buf[..n]).ok()? {
+                discovery::Packet { sender, body: Body::Response { card_hex }, .. } => Some((sender, card_hex)),
+                _ => None,
+            }
+        })
+        .unwrap_or_else(|| fail("no discovery response"));
+    println!("1. discovery: host {host_id}, card {} bytes", card.len() / 2);
+
+    // 2. Offer over reliable LAN signalling.
+    let local_ip: IpAddr = if target.ip().is_loopback() { target.ip() } else { "0.0.0.0".parse().unwrap() };
+    let sock = UdpSocket::bind((local_ip, 0)).unwrap();
+    let local = sock.local_addr().unwrap();
+    let mut rtc = RtcConfig::new().set_crypto_provider(Arc::new(str0m_rust_crypto::default_provider())).build(Instant::now());
+    rtc.add_local_candidate(Candidate::host(local, "udp").unwrap());
+    let mut api = rtc.sdp_api();
+    let ch = api.add_channel(RELIABLE_CHANNEL.to_string());
+    let (offer, pending) = api.apply().unwrap();
+    let conn_id: u64 = rand::random();
+    let text = Signal { kind: Kind::ConnectRequest, connection_id: conn_id, data: offer.to_sdp_string() }.to_string();
+    let offer_pk =
+        discovery::Packet { sender: me, version, body: Body::Reliable { recipient: host_id, nonce: 1, sequence: 1, data: text } }.seal();
+    let mut acked = false;
+    let answer = (0..50)
+        .find_map(|_| {
+            if !acked {
+                disc.send_to(&offer_pk, target).ok()?;
+            }
+            let (n, from) = disc.recv_from(&mut buf).ok()?;
+            match discovery::Packet::open(&buf[..n]).ok()?.body {
+                Body::Ack { .. } => {
+                    acked = true;
+                    None
+                }
+                Body::Reliable { data, nonce, sequence, .. } => {
+                    let ack = discovery::Packet { sender: me, version, body: Body::Ack { recipient: host_id, nonce, sequence } };
+                    disc.send_to(&ack.seal(), from).ok()?;
+                    Signal::parse(&data)
+                }
+                Body::Message { data, .. } => Signal::parse(&data),
+                _ => None,
+            }
+        })
+        .unwrap_or_else(|| fail("no answer to the offer"));
+    if answer.kind != Kind::ConnectResponse {
+        fail(&format!("host answered {:?} {}", answer.kind, answer.data));
+    }
+    println!("2. signalling: offer acknowledged: {acked}, answer {} bytes", answer.data.len());
+    rtc.sdp_api().accept_answer(pending, SdpAnswer::from_sdp_string(&answer.data).unwrap()).unwrap();
+
+    // 3. WebRTC and the join sequence.
+    let mut framing = Framing::INITIAL;
+    let mut reasm = Reassembler::default();
+    let mut chunks = 0;
+    let mut step = 3;
+    let mut out_queue: Vec<Vec<u8>> = Vec::new();
+    let end = Instant::now() + Duration::from_secs(20);
+    let pkt = |name: &str, v: serde_json::Value| Packet { id: s.id(name).unwrap(), payload: s.encode(name, &v).unwrap() };
+    while Instant::now() < end {
+        let deadline = loop {
+            match rtc.poll_output().unwrap() {
+                Output::Timeout(t) => break t,
+                Output::Transmit(t) => {
+                    let _ = sock.send_to(&t.contents, t.destination);
+                }
+                Output::Event(Event::ChannelOpen(id, _)) if id == ch => {
+                    println!("{step}. WebRTC: reliable channel open");
+                    step += 1;
+                    let mut p = (2259i32).to_be_bytes().to_vec();
+                    p.truncate(4);
+                    out_queue.push(framing.encode(&[Packet { id: s.id("RequestNetworkSettings").unwrap(), payload: p }]));
+                }
+                Output::Event(Event::ChannelData(d)) => {
+                    let Ok(Some(batch)) = reasm.push(&d.data) else { continue };
+                    for p in framing.decode(&batch).unwrap_or_default() {
+                        let name = s.name(p.id).unwrap_or("?").to_string();
+                        match name.as_str() {
+                            "NetworkSettings" => {
+                                framing = Framing { compression: Some(Compression::Deflate), threshold: 256 };
+                                let mut login = (2259i32).to_be_bytes().to_vec();
+                                let req = json!({"probe": true}).to_string();
+                                let mut w = ab_wire::Writer::new();
+                                w.bedrock_string(&req);
+                                login.extend(w.into_inner());
+                                out_queue.push(framing.encode(&[Packet { id: s.id("Login").unwrap(), payload: login }]));
+                            }
+                            "ResourcePacksInfo" => {
+                                let r = Packet { id: s.id("ResourcePackClientResponse").unwrap(), payload: vec![2, 0, 0] };
+                                out_queue.push(framing.encode(&[r]));
+                            }
+                            "ResourcePackStack" => {
+                                let r = Packet { id: s.id("ResourcePackClientResponse").unwrap(), payload: vec![3, 0, 0] };
+                                out_queue.push(framing.encode(&[r]));
+                            }
+                            "StartGame" => {
+                                let v = s.decode("StartGame", &p.payload);
+                                println!("{step}. StartGame: {}", if v.is_ok() { "decodes" } else { "DOES NOT DECODE" });
+                                step += 1;
+                                out_queue.push(framing.encode(&[pkt("RequestChunkRadius", json!({"Chunk Radius": 6, "Max ChunkRadius": 6}))]));
+                            }
+                            "LevelChunk" => {
+                                chunks += 1;
+                                continue;
+                            }
+                            "PlayStatus" => {
+                                let v = s.decode("PlayStatus", &p.payload).unwrap_or_default();
+                                if v["Status"] == "PlayerSpawn" {
+                                    println!("{step}. spawn: after {chunks} chunks");
+                                    println!("probe: joined");
+                                    return;
+                                }
+                            }
+                            _ => {}
+                        }
+                        println!("   <- {name} ({} bytes)", p.payload.len());
+                    }
+                }
+                _ => {}
+            }
+        };
+        if let Some(b) = out_queue.first().cloned() {
+            out_queue.remove(0);
+            for f in fragment(&b, FRAGMENT_SIZE) {
+                if let Some(mut c) = rtc.channel(ch) {
+                    let _ = c.write(true, &f);
+                }
+            }
+            continue;
+        }
+        let wait = deadline.saturating_duration_since(Instant::now()).clamp(Duration::from_millis(1), Duration::from_millis(5));
+        sock.set_read_timeout(Some(wait)).ok();
+        let input = match sock.recv_from(&mut buf) {
+            Ok((n, from)) => match Receive::new(Protocol::Udp, from, local, &buf[..n]) {
+                Ok(r) => Input::Receive(Instant::now(), r),
+                Err(_) => continue,
+            },
+            Err(_) => Input::Timeout(Instant::now()),
+        };
+        rtc.handle_input(input).unwrap();
+    }
+    fail("timed out before spawn");
+}

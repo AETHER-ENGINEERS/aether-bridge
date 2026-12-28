@@ -1,8 +1,12 @@
 //! NetherNet transport (docs/RESEARCH.md §2, docs/DESIGN.md §3.3), written by us on top of a sans-IO
 //! WebRTC library for ICE/DTLS/SCTP (planned: str0m, MIT OR Apache-2.0; see THIRD-PARTY.md once added).
 //!
-//! Ours: HTTP signalling (`GET /v1/join`, `POST /v1/join/{networkId}`), the 1-byte fragment header,
-//! LAN discovery on UDP 7551 (format still to verify).
+//! Ours: LAN discovery on UDP 7551 ([`discovery`]), signalling text ([`signal`]), the 1-byte
+//! fragment header, and (later) HTTP signalling (`GET /v1/join`, `POST /v1/join/{networkId}`).
+
+pub mod discovery;
+pub mod rtc;
+pub mod signal;
 
 /// Names of the two data channels the client opens (Mojang NetherNet onboarding guide).
 pub const RELIABLE_CHANNEL: &str = "ReliableDataChannel";

@@ -342,11 +342,25 @@ The target: a PS5 on the same home network joins a server the operator hosts the
     tried", noted as the same LAN mechanism from 26.60. Switch is the same from 26.70.
   - [FlowLabsWorks/NetherNetProxy](https://github.com/FlowLabsWorks/NetherNetProxy): aims at Xbox, PlayStation and Switch
     through the LAN list (UDP 7551). Only Xbox and Windows PC have been tested. PlayStation and Switch are untested.
-  - **So:** no public source yet confirms a PlayStation joining a NetherNet LAN game made by a third-party server.
-    Everything points to it working the same way, and we verify it on a real PS5 (open question 14).
-- **HTTPS for signalling on 26.70.** NetherNetProxy's notes (as of 2026-12-12) say "some devices need HTTPS" from 26.70, and an
-  Xbox on 26.70 connects with HTTPS only. BedrockBridge reports a join without HTTPS working. This affects how the bridge
-  answers LAN signalling for every console, PS5 included: plan for both, and capture what each console asks for.
+  - [7ucg/bedrock-lan-relay](https://github.com/7ucg/bedrock-lan-relay/releases) v1.2 and v1.2.1 (bundling NetherNetProxy):
+    "Tested end to end with a PS5 (Bedrock 1.26.71)". The PS5 joined the NetherNet LAN entry and was then transferred to a
+    real server.
+  - **So:** a PS5 on 26.71 does see and join a third-party NetherNet LAN entry, the same mechanism the bridge uses. Our own
+    PS5 test is still Phase 1b (open question 14).
+- **HTTPS is for remote joins, not LAN ones.** NetherNetProxy's notes (as of 2026-12-12) say "some devices need HTTPS" from
+  26.70, and an Xbox on 26.70 connects with HTTPS only. bedrock-lan-relay v1.2.3 says consoles only join servers over HTTPS
+  with a certificate for a host name. Both are about the HTTP signalling (`/v1/join`) a console uses for a *remote* server,
+  after a Transfer packet. A LAN join is signalled over UDP 7551 itself (below), with no HTTP at all. Since the bridge is the
+  LAN world, it needs no HTTPS for consoles at home. HTTPS matters for Phase 8 (away from home).
+- **LAN signalling details** (FlowLabsWorks/NetherNetProxy [HOW-IT-WORKS](https://github.com/FlowLabsWorks/NetherNetProxy/blob/main/docs/HOW-IT-WORKS.md),
+  observed on 26.60 and 26.70; MIT, read for facts):
+  - the discovery header carries a u64 version after the sender ID: 1 since 26.70, 0 before;
+  - kind 3 (reliable: recipient, nonce, sequence, then a whole kind-2 payload) and kind 4 (acknowledgement) since 26.70;
+  - the world card is version 7: name, protocol, version, level, players, max, game type, editor, hardcore, two auth flags,
+    a nonce and connection type 4 (LAN);
+  - a LAN offer has no `a=identity`, and an answer over about 1,140 bytes is silently dropped by the console;
+  - the console is the controlling ICE agent, so the host can be ICE-lite.
+  Our implementation matches these and joins our own probe client end to end (`aether-bridge probe`).
 - **Friend-join (Xbox Live session announce) covers PlayStation too.** Bedrock on PlayStation signs in with a Microsoft account
   for cross-play, and the Friends tab's joinable sessions come from Xbox Live. [MCXboxBroadcast](https://github.com/MCXboxBroadcast/Broadcaster)
   publishes a server as a session that the bot account's friends can join. Hosting guides say PlayStation players use it the
@@ -399,12 +413,25 @@ multiples of 16 ([minecraft.wiki: Tutorial: Adding a new dimension](https://mine
   - a sliding vertical window inside a 384-block dimension;
   - stacked dimensions with handoff, which puts a loading screen at every seam.
 
+## 13. Packet layouts from Mojang's schemas
+
+[Mojang/bedrock-protocol-docs](https://github.com/Mojang/bedrock-protocol-docs) publishes a JSON schema per packet and type
+for each release (1,036 files for 2259, updated 2026-12-15 for 1.26.71). Each packet's ID is in `$metaProperties
+["[cereal:packet]"]`, and fields carry `x-ordinal-index`, `x-underlying-type` and `x-serialization-options` (`Compression`
+= varint, `Big Endian`, `No size compression`, `Enum-as-Value`). The repository is "(c) Mojang AB. All rights reserved"
+under the Minecraft EULA, so the schemas are **not** copied into this repository: `ab-bedrock::schema` reads a local copy
+the operator downloads (`AB_PROTOCOL_DOCS`). The wire rules the schemas leave out (presence bytes for non-required fields,
+varuint lengths, `oneOf` as a varuint index, untyped fields as network NBT) are ours, checked by decoding real server
+packets for StartGame, ResourcePackStack and JigsawStructureData with no bytes left over. Where a schema's conditions
+can't be expressed (LevelChunk's request-mode limit and cache list), the bridge writes the packet by hand.
+
 ## Open questions, in order
 
-1. The NetherNet LAN discovery format on UDP 7551, and the 26.70 reliable/ack signals. Read df-mc/nethernet-spec, then capture
-   from the Xbox and the PS5. Which consoles need HTTPS signalling on 26.70 (§11)?
+1. The NetherNet LAN discovery format and the 26.70 reliable/ack signals: implemented from the sources (§11). Confirm with
+   `aether-bridge listen` and a join from a real client.
 2. Whether NetherNet skips the Bedrock handshake and encryption: capture.
-3. The block-hash function and the sub-chunk palette layout: capture plus Mojang docs.
+3. The block-hash function and the sub-chunk palette layout: FNV-1a 32 over little-endian NBT `{name, states}` gives the
+   known `minecraft:air` hash; states ordering and the palette layout to confirm on a real client.
 4. NeoForge 1.21.1 handshake channels: NeoForge source.
 5. The Login multiplayer-token/OIDC verification path: Mojang docs.
 6. Whether Mojang's protocol-docs schemas are licensed for code generation.
@@ -415,8 +442,8 @@ multiples of 16 ([minecraft.wiki: Tutorial: Adding a new dimension](https://mine
 11. BDS licence terms for local use as a test oracle. Mojang Creator Tools' licence.
 12. Licences per mod (Create, Minecolonies and the rest) before any standalone add-on is shared.
 13. NeoForge: reading mod jar assets from a dedicated server; data maps, menus, capabilities.
-14. PS5: does it see and join the bridge's NetherNet LAN announce on UDP 7551 like the Xbox? HTTP or HTTPS signalling, and
-    does it ask for PS Plus? Capture from a real PS5 (§11).
+14. PS5: it joins third-party NetherNet LAN entries on 26.71 (§11). Still to check on ours: the whole join, and whether it
+    asks for PS Plus.
 15. Tall worlds: does a 26.7x client joined to a remote server accept a custom dimension of −512..512 from the bridge
     (DimensionData plus ChangeDimension), with no add-on installed beyond the streamed packs? How heavy is a 1,024-block
     column on an Xbox and a PS5 (memory, frame time, sub-chunk requests)? Check with the BDS oracle, then on the consoles (§12).

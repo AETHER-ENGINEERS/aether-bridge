@@ -4,6 +4,10 @@
 //! unchanged packets share code between versions.
 
 /// Bedrock protocol versions this bridge knows. 2259 = 1.26.70 / 1.26.71 (Mojang changelog, Dec 2026).
+pub mod batch;
+pub mod schema;
+pub mod world;
+
 pub const KNOWN_PROTOCOLS: &[u32] = &[2259];
 
 /// Compression algorithm chosen in NetworkSettings.

@@ -19,8 +19,8 @@ modpack curators and server hosts who want console and phone players in their mo
 |---|---|
 | `crates/ab-wire` | variable-length integers, strings and buffers shared by both protocols |
 | `crates/ab-java` | Java protocol 767 and NeoForge client emulation |
-| `crates/ab-bedrock` | Bedrock protocol, versioned tables (2259 today) |
-| `crates/ab-nethernet` | NetherNet: HTTP signalling, fragment framing, LAN discovery |
+| `crates/ab-bedrock` | Bedrock protocol: schema-driven codec, batches, the flat world (2259 today) |
+| `crates/ab-nethernet` | NetherNet: LAN discovery and signalling, WebRTC sessions, fragment framing |
 | `crates/ab-translate` | the neutral world model and translators (`mods::<modid>`) |
 | `crates/ab-packgen` | content manifest → a real Bedrock add-on per mod (BP + RP) and mapping tables |
 | `crates/aether-bridge` | the proxy binary |
@@ -29,13 +29,26 @@ modpack curators and server hosts who want console and phone players in their mo
 
 ## Build
 
-Rust (edition 2024). From the repo root:
+Rust (edition 2024). On Windows use the MSVC toolchain (`rustup default stable-x86_64-pc-windows-msvc`). From the repo root:
 
 ```
 cargo test --workspace
 ```
 
 If you build on a machine you're also playing or streaming on, run heavy builds at low priority.
+
+## Run (Phase 1: the bridge's own world)
+
+1. Get Mojang's protocol schemas. They're Mojang's, under the Minecraft EULA, so they aren't in this repo:
+   `git clone --depth 1 https://github.com/Mojang/bedrock-protocol-docs`, then set `AB_PROTOCOL_DOCS` to its `json/`
+   folder. Match its version to your clients (1.26.71, protocol 2259, today).
+2. `cargo run --release -p aether-bridge -- serve`. The bridge answers LAN discovery on UDP 7551, and each player gets a UDP
+   port of their own. Allow `aether-bridge` through the firewall for UDP on private networks.
+3. On a console, phone or PC on the same network: Play → Friends → LAN Games → "Aether Bridge". `AB_SERVER_NAME` changes
+   the name.
+
+`aether-bridge probe [host]` plays a client's part against any LAN host and reports each step. `aether-bridge listen` logs
+the decrypted discovery traffic on the network. `aether-bridge decode <Packet> <hex>` decodes one payload.
 
 ## License
 

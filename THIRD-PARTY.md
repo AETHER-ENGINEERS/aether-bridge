@@ -5,7 +5,17 @@ when the dependency is added. None is vendored or copied into our sources.
 
 | Library | Licence | Used for | Added |
 |---|---|---|---|
-| (none yet) | | | |
+| [str0m](https://github.com/algesten/str0m) | MIT OR Apache-2.0 | ICE-lite, DTLS, SCTP and data channels for NetherNet | 2026-12-27 |
+| [str0m-rust-crypto](https://github.com/algesten/str0m) | MIT OR Apache-2.0 | str0m's pure-Rust crypto backend | 2026-12-27 |
+| [aes](https://github.com/RustCrypto/block-ciphers), [hmac](https://github.com/RustCrypto/MACs), [sha2](https://github.com/RustCrypto/hashes) | MIT OR Apache-2.0 | LAN discovery sealing | 2026-12-27 |
+| [flate2](https://github.com/rust-lang/flate2-rs) | MIT OR Apache-2.0 | batch compression | 2026-12-27 |
+| [serde_json](https://github.com/serde-rs/json) | MIT OR Apache-2.0 | schema-driven packet values | 2026-12-27 |
+| [socket2](https://github.com/rust-lang/socket2) | MIT OR Apache-2.0 | the shared discovery socket | 2026-12-27 |
+| [rand](https://github.com/rust-random/rand) | MIT OR Apache-2.0 | network IDs and nonces | 2026-12-27 |
+| [base64](https://github.com/marshallpierce/rust-base64) | MIT OR Apache-2.0 | reading login tokens | 2026-12-27 |
 
-Planned (docs/DESIGN.md §6): str0m (MIT OR Apache-2.0) for ICE, DTLS and SCTP; tokio (MIT); the RustCrypto crates
-(MIT/Apache-2.0); flate2 and snap (MIT/Apache-2.0). In the companion: NeoForge (LGPL-2.1) as the platform it runs on.
+Their own dependencies come through Cargo with their licences in `Cargo.lock`'s crates. Planned: snap for snappy batches;
+in the companion, NeoForge (LGPL-2.1) as the platform it runs on.
+
+**Not included:** Mojang's protocol schemas (Mojang/bedrock-protocol-docs, "(c) Mojang AB. All rights reserved", under the
+Minecraft EULA). The bridge reads a copy you download yourself; see the README.

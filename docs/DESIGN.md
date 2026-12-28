@@ -270,8 +270,8 @@ In order of how much we own:
    LAN signalling there. The Xbox or PS5 then sees the world in its Friends tab under LAN games, with no accounts and no phone.
    This works when the bridge and the console share a LAN, which is the usual case for a family or LAN party. Since 26.60
    every console uses this same NetherNet mechanism, so one announcer serves both. Whether a PS5 joins exactly like the Xbox
-   is still to confirm on real hardware (RESEARCH §11, open question 14). The signalling answers over HTTP and over HTTPS,
-   since some consoles want HTTPS from 26.70. Format: RESEARCH open question 1.
+   is still to confirm on real hardware (RESEARCH §11, open question 14). A LAN join is signalled over UDP 7551 itself,
+   so no HTTPS is involved; HTTPS (a certificate for a host name) is for remote joins in §5.3. Format: RESEARCH §11.
 2. **Phone LAN relay.** Apps like BedrockTogether make a remote server look like LAN to the console. It's a fallback for
    playing away from home. Check 26.60 support first.
 3. **Xbox Live session (ours, later).** The bridge signs in as a bot Microsoft account the operator creates and owns

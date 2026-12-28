@@ -11,14 +11,19 @@ table current is a standing chore in every phase, not a phase of its own.
 - **Done when:** every packet in both captures decodes into named fields with our own codec.
 
 ## Phase 1: hello, Xbox (February to March)
-- NetherNet edge: HTTP `/v1/join`, SDP answer, str0m data channels, fragment framing.
-- LAN discovery broadcast on 7551, so the Xbox sees "Aether Bridge" under LAN games.
-- Bedrock login, then StartGame into a flat void world the bridge makes up itself, with no Java server yet.
+*Status (2026-12-27): built ahead of schedule and passing end to end against our own probe client; waiting for the first
+join from a real Bedrock client.*
+- NetherNet edge: SDP answer, str0m data channels (ICE-lite), fragment framing. *(Done.)* HTTP `/v1/join` waits for Phase 8.
+- LAN discovery on 7551 with the 26.70 reliable/ack signals, so the Xbox sees "Aether Bridge" under LAN games. *(Done.)*
+- Bedrock login, then StartGame into a flat world the bridge makes up itself, with no Java server yet. *(Done: a grass floor
+  at y = 0, creative, hashed block IDs.)*
+- `aether-bridge probe`, a client of our own that runs every step and reports it, and `aether-bridge listen`, which logs
+  decrypted LAN traffic. *(Done.)*
 - **Done when:** the Xbox joins from the LAN list and stands in the bridge's own world. First console checklist.
 
 ## Phase 1b: hello, PS5 (March, alongside Phase 2)
 - The same LAN announce and NetherNet edge, tried from a PS5 on the same network. Capture its discovery and signalling
-  (HTTP or HTTPS) and fix any difference from the Xbox.
+  and fix any difference from the Xbox.
 - Check whether the LAN join asks for PlayStation Plus, and write the answer into the README.
 - **Done when:** the PS5 joins from the LAN list and stands in the bridge's own world. From here every console checklist runs
   on both the Xbox and the PS5.
