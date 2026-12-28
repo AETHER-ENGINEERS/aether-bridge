@@ -263,10 +263,12 @@ fn lookup(textures: &Map<String, Value>, key: &str) -> Option<String> {
 
 fn face_texture(textures: &Map<String, Value>, face: &str) -> Option<String> {
     let order: &[&str] = match face {
-        "up" => &["up", "top", "end", "all", "side", "particle"],
-        "down" => &["down", "bottom", "end", "all", "side", "particle"],
-        "north" => &["north", "front", "side", "all", "particle"],
-        _ => &[face, "side", "all", "particle"],
+        // Vanilla templates the mod jars don't hold use these names too: walls (`wall`), panes
+        // (`pane`, `edge`), plants (`cross`, `plant`, `crop`), torches, rails, carpets (`wool`).
+        "up" => &["up", "top", "end", "all", "side", "wall", "pane", "texture", "wool", "cross", "plant", "crop", "rail", "torch", "particle"],
+        "down" => &["down", "bottom", "end", "all", "side", "wall", "pane", "texture", "wool", "cross", "plant", "crop", "rail", "torch", "particle"],
+        "north" => &["north", "front", "side", "all", "wall", "pane", "texture", "wool", "cross", "plant", "crop", "rail", "torch", "particle"],
+        _ => &[face, "side", "all", "wall", "pane", "texture", "wool", "cross", "plant", "crop", "rail", "torch", "particle"],
     };
     order.iter().find_map(|k| lookup(textures, k))
 }

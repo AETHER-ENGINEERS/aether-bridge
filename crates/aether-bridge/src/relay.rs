@@ -91,6 +91,9 @@ impl Bridge {
                 if let Ok(out) = std::env::var("AB_OUT_DIR") {
                     let _ = std::fs::create_dir_all(&out);
                     let _ = std::fs::write(std::path::Path::new(&out).join("aether-bridge-content.mcpack"), &pack.zip);
+                    let made: Vec<&str> = pack.blocks.iter().map(|b| b.name.as_str()).collect();
+                    let _ = std::fs::write(std::path::Path::new(&out).join("generated-blocks.txt"), made.join("\n"));
+                    let _ = std::fs::write(std::path::Path::new(&out).join("blocks-without-model.txt"), pack.without_model.join("\n"));
                 }
                 Some(crate::custom::Generated::new(pack))
             }

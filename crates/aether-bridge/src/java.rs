@@ -75,6 +75,12 @@ pub fn connect(cfg: &JavaConfig, name: &str, xuid: u64) -> io::Result<(JavaOut, 
                 let at = q.position();
                 let mut a = Writer::new();
                 a.java_varint(tx);
+                if channel == "automodpack:handshake" {
+                    // AutoModpack queues its second question after reading our first answer; answered
+                    // too fast, login can move on before that question is out (and the server then
+                    // fails to send it). A short pause, as a real client's would be.
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                }
                 match automodpack_answer(&channel, &p[at..]) {
                     Some(answer) => {
                         a.u8(1);
