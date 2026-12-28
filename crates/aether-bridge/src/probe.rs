@@ -96,7 +96,7 @@ pub fn run(host: Option<String>) {
     let end = Instant::now() + Duration::from_secs(20);
     let pkt = |name: &str, v: serde_json::Value| Packet { id: s.id(name).unwrap(), payload: s.encode(name, &v).unwrap() };
     let mut spawned_at: Option<Instant> = None;
-    let (mut pack_name, mut pack_chunks, mut pack_got) = (String::new(), 0usize, 0usize);
+    let (mut pack_name, mut pack_chunks, mut pack_got): (String, usize, usize) = Default::default();
     let mut pack_bytes: Vec<u8> = Vec::new();
     let mut after: std::collections::BTreeMap<String, usize> = Default::default();
     let mut undecodable: std::collections::BTreeMap<String, usize> = Default::default();

@@ -28,8 +28,9 @@ pub fn registry(items: &ItemTable) -> Value {
     let list: Vec<Value> = items
         .registry
         .iter()
-        .map(|i| {
-            json!({"Item Name": i.name, "Item Id": i.id, "Is Component Based": false, "Item Version": "Legacy", "Item Component Data": {"nbt": "0a0000"}})
+        .map(|i| match &i.components {
+            None => json!({"Item Name": i.name, "Item Id": i.id, "Is Component Based": false, "Item Version": "Legacy", "Item Component Data": {"nbt": "0a0000"}}),
+            Some(nbt) => json!({"Item Name": i.name, "Item Id": i.id, "Is Component Based": true, "Item Version": "DataDriven", "Item Component Data": {"nbt": ab_bedrock::schema::hex(nbt)}}),
         })
         .collect();
     json!({"Item Data": list})

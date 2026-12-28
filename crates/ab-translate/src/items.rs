@@ -25,6 +25,8 @@ const ITEM_RENAMES: &[(&str, &str)] = &[
 pub struct BedrockItem {
     pub name: String,
     pub id: i16,
+    /// Network NBT of a data-driven (custom) item's components; None for vanilla items.
+    pub components: Option<Vec<u8>>,
 }
 
 pub struct ItemTable {
@@ -36,6 +38,8 @@ pub struct ItemTable {
     pub renamed: usize,
     pub stand_in: usize,
     pub missing: Vec<String>,
+    /// Java item name → Java item ID, for the stand-ins only.
+    pub missing_ids: HashMap<String, usize>,
 }
 
 fn read(p: &Path) -> Result<Value, String> {
@@ -50,13 +54,13 @@ impl ItemTable {
         for it in b["data_items"].as_array().into_iter().flatten() {
             let (Some(name), Some(id)) = (it["name"].as_str(), it["raw_id"].as_i64()) else { continue };
             by_name.insert(name.to_string(), id as i16);
-            registry.push(BedrockItem { name: name.to_string(), id: id as i16 });
+            registry.push(BedrockItem { name: name.to_string(), id: id as i16, components: None });
         }
         let stand_in = by_name.get("minecraft:barrier").copied().unwrap_or(0);
         let java = read(export_items)?;
         let java = java.as_array().cloned().unwrap_or_default();
         let max = java.iter().filter_map(|e| e["id"].as_i64()).max().unwrap_or(0) as usize;
-        let mut t = ItemTable { ids: vec![0; max + 1], registry, same_name: 0, renamed: 0, stand_in: 0, missing: Vec::new() };
+        let mut t = ItemTable { ids: vec![0; max + 1], registry, same_name: 0, renamed: 0, stand_in: 0, missing: Vec::new(), missing_ids: HashMap::new() };
         for e in &java {
             let (Some(id), Some(name)) = (e["id"].as_i64(), e["name"].as_str()) else { continue };
             if name == "minecraft:air" {
@@ -91,10 +95,21 @@ impl ItemTable {
                     t.ids[id as usize] = stand_in;
                     t.stand_in += 1;
                     t.missing.push(name.to_string());
+                    t.missing_ids.insert(name.to_string(), id as usize);
                 }
             }
         }
         Ok(t)
+    }
+
+    /// Add a generated item and show `java_item` (a Java item name) as it.
+    pub fn add_custom(&mut self, java_items: &HashMap<String, usize>, name: &str, id: i16, components: Vec<u8>) -> bool {
+        let Some(&j) = java_items.get(name) else { return false };
+        self.ids[j] = id;
+        self.registry.push(BedrockItem { name: name.to_string(), id, components: Some(components) });
+        self.stand_in -= 1;
+        self.missing.retain(|m| m != name);
+        true
     }
 
     pub fn get(&self, java_item: i32) -> i16 {

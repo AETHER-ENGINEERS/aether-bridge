@@ -30,7 +30,17 @@ pub struct CustomBlock {
     pub render_method: &'static str,
 }
 
+/// One generated custom item.
+#[derive(Debug, Clone)]
+pub struct CustomItem {
+    pub name: String,
+    /// Texture key in `item_texture.json`.
+    pub icon: String,
+    pub display_name: String,
+}
+
 pub struct Pack {
+    pub items: Vec<CustomItem>,
     pub uuid: [u8; 16],
     pub version: [u32; 3],
     pub zip: Vec<u8>,
@@ -199,7 +209,23 @@ fn first_frame(png_bytes: &[u8]) -> Vec<u8> {
 
 /// Build the pack. `mod_blocks` are the Java block names that need a Bedrock block (the ones with
 /// no vanilla counterpart), in a stable order.
-pub fn generate(mods_dir: &Path, mod_blocks: &[String], pack_name: &str) -> std::io::Result<Pack> {
+/// The icon texture of an item model: `layer0` for flat items, or a face of the block model it
+/// inherits from.
+fn item_icon(jars: &Jars, name: &str) -> Option<String> {
+    let (ns, path) = split_id(name);
+    let (tex, _) = resolve_model(jars, &format!("{ns}:item/{path}"));
+    lookup(&tex, "layer0").or_else(|| face_texture(&tex, "north"))
+}
+
+fn display_name(name: &str) -> String {
+    let path = split_id(name).1;
+    path.split('_').map(|w| {
+        let mut c = w.chars();
+        c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+    }).collect::<Vec<_>>().join(" ")
+}
+
+pub fn generate(mods_dir: &Path, mod_blocks: &[String], mod_items: &[String], pack_name: &str) -> std::io::Result<Pack> {
     let jars = Jars::open(mods_dir)?;
     let mut textures: BTreeMap<String, String> = BTreeMap::new(); // key → texture id (ns:block/x)
     let mut blocks = Vec::new();
@@ -232,6 +258,15 @@ pub fn generate(mods_dir: &Path, mod_blocks: &[String], pack_name: &str) -> std:
         blocks.push(CustomBlock { name: name.clone(), faces, render_method });
     }
 
+    let mut item_textures: BTreeMap<String, String> = BTreeMap::new();
+    let mut items = Vec::new();
+    for name in mod_items {
+        let Some(t) = item_icon(&jars, name) else { continue };
+        let key = texture_key(&t);
+        item_textures.insert(key.clone(), t);
+        items.push(CustomItem { name: name.clone(), icon: key, display_name: display_name(name) });
+    }
+
     // Write the pack.
     let uuid = uuid_from(&format!("{pack_name}/resources"));
     let module = uuid_from(&format!("{pack_name}/resources/module"));
@@ -255,7 +290,16 @@ pub fn generate(mods_dir: &Path, mod_blocks: &[String], pack_name: &str) -> std:
         written += 1;
     }
     let terrain = json!({"resource_pack_name": pack_name, "texture_name": "atlas.terrain", "padding": 8, "num_mip_levels": 4, "texture_data": terrain});
-    for (file, v) in [("manifest.json", &manifest), ("textures/terrain_texture.json", &terrain)] {
+    let mut item_data = Map::new();
+    for (key, tid) in &item_textures {
+        let (ns, path) = split_id(tid);
+        let Some(png) = jars.read(&format!("assets/{ns}/textures/{path}.png")) else { continue };
+        zip.start_file(format!("textures/items/{key}.png"), opts).map_err(std::io::Error::other)?;
+        zip.write_all(&first_frame(&png))?;
+        item_data.insert(key.clone(), json!({"textures": format!("textures/items/{key}")}));
+    }
+    let item_atlas = json!({"resource_pack_name": pack_name, "texture_name": "atlas.items", "texture_data": item_data});
+    for (file, v) in [("manifest.json", &manifest), ("textures/terrain_texture.json", &terrain), ("textures/item_texture.json", &item_atlas)] {
         zip.start_file(file, opts).map_err(std::io::Error::other)?;
         zip.write_all(serde_json::to_string_pretty(v).unwrap().as_bytes())?;
     }
@@ -266,7 +310,9 @@ pub fn generate(mods_dir: &Path, mod_blocks: &[String], pack_name: &str) -> std:
         b.faces.retain(|_, k| have.contains(k));
     }
     blocks.retain(|b| !b.faces.is_empty());
-    Ok(Pack { uuid, version, zip, blocks, textures: written, without_model })
+    let have_items: std::collections::HashSet<String> = item_atlas["texture_data"].as_object().unwrap().keys().cloned().collect();
+    items.retain(|i| have_items.contains(&i.icon));
+    Ok(Pack { items, uuid, version, zip, blocks, textures: written, without_model })
 }
 
 #[cfg(test)]

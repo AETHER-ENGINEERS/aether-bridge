@@ -39,16 +39,28 @@ impl Bridge {
     /// Read the companion's export folder and Mojang's Bedrock block metadata.
     pub fn load(java: JavaConfig, export: &Path, bedrock_blocks: &Path) -> Result<Bridge, String> {
         let mut blocks = BlockTable::build(&export.join("blockstates.json"), bedrock_blocks).map_err(|e| format!("{e:?}"))?;
+        let mut items = ab_translate::items::ItemTable::build(&export.join("items.json"), &bedrock_blocks.with_file_name("mojang-items.json"))?;
         // Mod blocks: generate Bedrock blocks from the server's mod jars, when we can see them.
         let generated = match std::env::var("AB_MODS_DIR") {
             Ok(dir) => {
                 let mut names: Vec<String> = blocks.stand_in_states.keys().cloned().collect();
                 names.sort();
-                let pack = ab_packgen::generate(dir.as_ref(), &names, "Aether Bridge content").map_err(|e| format!("generating the pack: {e}"))?;
+                let mut item_names = items.missing.clone();
+                item_names.sort();
+                let pack = ab_packgen::generate(dir.as_ref(), &names, &item_names, "Aether Bridge content").map_err(|e| format!("generating the pack: {e}"))?;
                 let mut moved = 0;
                 for b in &pack.blocks {
                     moved += blocks.take_over(&b.name, ab_bedrock::world::block_hash(&b.name, &[]));
                 }
+                let missing_ids = items.missing_ids.clone();
+                let mut custom_items = 0;
+                for (i, it) in pack.items.iter().enumerate() {
+                    let id = crate::custom::FIRST_ITEM_ID + i as i16;
+                    if items.add_custom(&missing_ids, &it.name, id, crate::custom::item_definition(it, id).to_network()) {
+                        custom_items += 1;
+                    }
+                }
+                eprintln!("Generated items: {custom_items} with icons.");
                 eprintln!(
                     "Generated pack: {} custom blocks ({moved} Java states), {} textures, {} KiB; {} mod blocks without a model.",
                     pack.blocks.len(),
@@ -79,7 +91,6 @@ impl Bridge {
         let block_states = blocks.ids.len();
         // Mojang's Bedrock entity list sits next to the block list.
         let entities = crate::entities::EntityTable::build(&export.join("entity_types.json"), &bedrock_blocks.with_file_name("mojang-entities.json"))?;
-        let items = ab_translate::items::ItemTable::build(&export.join("items.json"), &bedrock_blocks.with_file_name("mojang-items.json"))?;
         let custom_data_type = read("data_component_types.json")?
             .as_array()
             .into_iter()

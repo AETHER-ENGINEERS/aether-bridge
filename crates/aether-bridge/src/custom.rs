@@ -78,6 +78,33 @@ pub fn definition(b: &CustomBlock, index: u32) -> Tag {
     ])
 }
 
+/// A custom item's components: icon, name, stack size (Geyser's custom item layout, read for the
+/// format only).
+pub fn item_definition(item: &ab_packgen::CustomItem, id: i16) -> Tag {
+    let props = compound([
+        ("minecraft:icon", compound([("textures", compound([("default", Tag::String(item.icon.clone()))]))])),
+        ("creative_category", Tag::Int(4)),
+        ("max_stack_size", Tag::Int(64)),
+        ("allow_off_hand", Tag::Byte(1)),
+        ("hand_equipped", Tag::Byte(0)),
+    ]);
+    compound([
+        ("name", Tag::String(item.name.clone())),
+        ("id", Tag::Int(id as i32)),
+        (
+            "components",
+            compound([
+                ("item_properties", props),
+                ("minecraft:display_name", compound([("value", Tag::String(item.display_name.clone()))])),
+                ("minecraft:max_stack_size", compound([("value", Tag::Byte(64))])),
+            ]),
+        ),
+    ])
+}
+
+/// Custom item IDs (above every vanilla one).
+pub const FIRST_ITEM_ID: i16 = 20_000;
+
 impl Generated {
     pub fn new(pack: Pack) -> Generated {
         use sha2::{Digest, Sha256};
