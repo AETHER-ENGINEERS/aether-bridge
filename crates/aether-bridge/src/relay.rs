@@ -26,6 +26,7 @@ pub struct Bridge {
     pub dims: HashMap<i32, (String, i32, i32)>,
     /// Keys that verify Xbox Live sign-ins.
     pub keys: crate::auth::Keys,
+    pub entities: crate::entities::EntityTable,
 }
 
 impl Bridge {
@@ -45,7 +46,9 @@ impl Bridge {
             );
         }
         let block_states = blocks.ids.len();
-        Ok(Bridge { java, blocks, block_states, biomes, dims, keys: crate::auth::Keys::load() })
+        // Mojang's Bedrock entity list sits next to the block list.
+        let entities = crate::entities::EntityTable::build(&export.join("entity_types.json"), &bedrock_blocks.with_file_name("mojang-entities.json"))?;
+        Ok(Bridge { java, blocks, block_states, biomes, dims, keys: crate::auth::Keys::load(), entities })
     }
 }
 
@@ -69,6 +72,7 @@ pub struct Relay {
     view: i32,
     last_move: Instant,
     on_ground: bool,
+    ents: crate::entities::Entities,
 }
 
 fn game_type(mode: u8) -> &'static str {
@@ -102,6 +106,7 @@ impl Relay {
             view: 8,
             last_move: Instant::now(),
             on_ground: true,
+            ents: crate::entities::Entities::default(),
         }
     }
 
@@ -276,7 +281,10 @@ impl Relay {
                     ss.send(&[("SetTime", json!({"Time": (time.rem_euclid(24000)) as i32}))]);
                 }
             }
-            _ => {}
+            _ => {
+                let b = self.b.clone();
+                self.ents.handle(ss, &b.entities, name, p);
+            }
         }
     }
 

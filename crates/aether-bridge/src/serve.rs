@@ -85,6 +85,12 @@ fn load_bridge() -> Option<Arc<crate::relay::Bridge>> {
         b.blocks.renamed,
         b.blocks.stand_in
     );
+    eprintln!(
+        "Entities: {} Java types shown on Bedrock, {} as stand-ins, {} not yet.",
+        b.entities.shown,
+        b.entities.stand_ins,
+        b.entities.hidden.len()
+    );
     Some(Arc::new(b))
 }
 

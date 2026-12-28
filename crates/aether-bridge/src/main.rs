@@ -10,6 +10,7 @@
 //! of Mojang/bedrock-protocol-docs).
 
 mod auth;
+mod entities;
 mod java;
 mod listen;
 mod probe;

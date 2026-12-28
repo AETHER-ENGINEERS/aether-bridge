@@ -95,7 +95,20 @@ pub fn run(host: Option<String>) {
     let mut out_queue: Vec<Vec<u8>> = Vec::new();
     let end = Instant::now() + Duration::from_secs(20);
     let pkt = |name: &str, v: serde_json::Value| Packet { id: s.id(name).unwrap(), payload: s.encode(name, &v).unwrap() };
+    let mut spawned_at: Option<Instant> = None;
+    let mut after: std::collections::BTreeMap<String, usize> = Default::default();
+    let mut undecodable: std::collections::BTreeMap<String, usize> = Default::default();
     while Instant::now() < end {
+        if let Some(t) = spawned_at {
+            if t.elapsed() > Duration::from_secs(6) {
+                println!("after spawn: {after:?}");
+                if !undecodable.is_empty() {
+                    println!("UNDECODABLE: {undecodable:?}");
+                }
+                println!("probe: joined");
+                return;
+            }
+        }
         let deadline = loop {
             match rtc.poll_output().unwrap() {
                 Output::Timeout(t) => break t,
@@ -141,12 +154,18 @@ pub fn run(host: Option<String>) {
                                 chunks += 1;
                                 continue;
                             }
+                            _ if spawned_at.is_some() => {
+                                *after.entry(name.clone()).or_insert(0usize) += 1;
+                                if s.decode(&name, &p.payload).is_err() && name != "PlayerAuthInput" {
+                                    *undecodable.entry(name.clone()).or_insert(0usize) += 1;
+                                }
+                                continue;
+                            }
                             "PlayStatus" => {
                                 let v = s.decode("PlayStatus", &p.payload).unwrap_or_default();
-                                if v["Status"] == "PlayerSpawn" {
-                                    println!("{step}. spawn: after {chunks} chunks");
-                                    println!("probe: joined");
-                                    return;
+                                if v["Status"] == "PlayerSpawn" && spawned_at.is_none() {
+                                    println!("{step}. spawn: after {chunks} chunks; listening 6 s more");
+                                    spawned_at = Some(Instant::now());
                                 }
                             }
                             _ => {}
