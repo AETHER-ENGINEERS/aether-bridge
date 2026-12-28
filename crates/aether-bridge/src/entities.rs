@@ -76,6 +76,8 @@ pub struct EntityTable {
     pub player: i32,
     pub shown: usize,
     pub stand_ins: usize,
+    /// Java entity name → Bedrock identifier.
+    pub by_name: HashMap<String, String>,
     pub hidden: Vec<String>,
 }
 
@@ -89,7 +91,7 @@ impl EntityTable {
         let java = read(export_entity_types)?;
         let java = java.as_array().cloned().unwrap_or_default();
         let max = java.iter().filter_map(|e| e["id"].as_i64()).max().unwrap_or(0) as usize;
-        let mut t = EntityTable { kinds: vec![None; max + 1], player: -1, shown: 0, stand_ins: 0, hidden: Vec::new() };
+        let mut t = EntityTable { kinds: vec![None; max + 1], player: -1, shown: 0, stand_ins: 0, by_name: HashMap::new(), hidden: Vec::new() };
         for e in &java {
             let (Some(id), Some(name)) = (e["id"].as_i64(), e["name"].as_str()) else { continue };
             if name == "minecraft:player" {
@@ -118,6 +120,13 @@ impl EntityTable {
                 t.hidden.push(name.to_string());
             }
         }
+        for e in &java {
+            if let (Some(id), Some(name)) = (e["id"].as_i64(), e["name"].as_str()) {
+                if let Some(Some(b)) = t.kinds.get(id as usize) {
+                    t.by_name.insert(name.to_string(), b.clone());
+                }
+            }
+        }
         Ok(t)
     }
 }
@@ -140,6 +149,10 @@ pub struct Entities {
 }
 
 impl Entities {
+    pub fn pos(&self, java_id: i32) -> Option<(f64, f64, f64)> {
+        self.actors.get(&java_id).map(|a| a.pos)
+    }
+
     pub fn new(bridge: std::sync::Arc<crate::relay::Bridge>) -> Entities {
         Entities { bridge: Some(bridge), ..Default::default() }
     }

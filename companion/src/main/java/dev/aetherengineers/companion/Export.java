@@ -36,6 +36,8 @@ final class Export {
             Files.writeString(dir.resolve("entity_types.json"), GSON.toJson(ids(BuiltInRegistries.ENTITY_TYPE)));
             Files.writeString(dir.resolve("data_component_types.json"), GSON.toJson(ids(BuiltInRegistries.DATA_COMPONENT_TYPE)));
             Files.writeString(dir.resolve("menu_types.json"), GSON.toJson(ids(BuiltInRegistries.MENU)));
+            Files.writeString(dir.resolve("sound_events.json"), GSON.toJson(ids(BuiltInRegistries.SOUND_EVENT)));
+            Files.writeString(dir.resolve("particle_types.json"), GSON.toJson(ids(BuiltInRegistries.PARTICLE_TYPE)));
             var access = server.registryAccess();
             Files.writeString(dir.resolve("biomes.json"), GSON.toJson(ids(access.registryOrThrow(Registries.BIOME))));
             JsonArray dims = new JsonArray();

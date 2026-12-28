@@ -30,6 +30,8 @@ pub struct BlockTable {
     /// The Java state IDs (with their properties) of each stand-in block, so a generated Bedrock
     /// block can take them over.
     pub stand_in_states: HashMap<String, Vec<(u32, serde_json::Map<String, Value>)>>,
+    /// Java block name → its first (default) state ID.
+    pub first_state: HashMap<String, u32>,
     pub air: i32,
 }
 
@@ -303,13 +305,15 @@ impl BlockTable {
         let max_id = states.iter().filter_map(|s| s["id"].as_u64()).max().unwrap_or(0) as usize;
         let air = block_hash("minecraft:air", &[]);
         let stand_in = block_hash("minecraft:stone", &[]);
-        let mut t = BlockTable { ids: vec![air; max_id + 1], exact_name: 0, renamed: 0, stand_in: 0, missing: Vec::new(), stand_in_states: HashMap::new(), air };
+        let mut t = BlockTable { ids: vec![air; max_id + 1], exact_name: 0, renamed: 0, stand_in: 0, missing: Vec::new(), stand_in_states: HashMap::new(), first_state: HashMap::new(), air };
         let mut missing: HashMap<String, usize> = HashMap::new();
         for s in &states {
             let id = s["id"].as_u64().unwrap_or(0) as usize;
             let jname = s["name"].as_str().unwrap_or("");
             let empty = serde_json::Map::new();
             let jprops = s["props"].as_object().unwrap_or(&empty);
+            let e = t.first_state.entry(jname.to_string()).or_insert(id as u32);
+            *e = (*e).min(id as u32);
             let Some((bname, renamed)) = bedrock_name(jname, &known, jprops) else {
                 *missing.entry(jname.to_string()).or_default() += 1;
                 t.stand_in_states.entry(jname.to_string()).or_default().push((id as u32, jprops.clone()));

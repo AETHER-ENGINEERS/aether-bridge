@@ -35,6 +35,7 @@ pub struct Bridge {
     pub generated: Option<crate::custom::Generated>,
     /// Java menu type ID → name.
     pub menus: Vec<String>,
+    pub sounds: crate::sounds::SoundTable,
 }
 
 impl Bridge {
@@ -115,6 +116,8 @@ impl Bridge {
             .and_then(|c| c["id"].as_i64())
             .ok_or("the export has no minecraft:custom_data component type: update the companion")? as i32;
         let biome_table = ab_translate::biomes::BiomeTable::build(&export.join("biomes.json"), &bedrock_blocks.with_file_name("mojang-biomes.json"))?;
+        let docs = std::env::var("AB_PROTOCOL_DOCS").unwrap_or_default();
+        let sounds = crate::sounds::SoundTable::load(export, docs.as_ref());
         let mut menus = Vec::new();
         for m in read("menu_types.json").unwrap_or(Value::Null).as_array().into_iter().flatten() {
             let (Some(id), Some(n)) = (m["id"].as_u64(), m["name"].as_str()) else { continue };
@@ -123,7 +126,7 @@ impl Bridge {
             }
             menus[id as usize] = n.to_string();
         }
-        Ok(Bridge { java, blocks, block_states, biomes, dims, keys: crate::auth::Keys::load(), entities, items, biome_table, custom_data_type, generated, menus })
+        Ok(Bridge { java, blocks, block_states, biomes, dims, keys: crate::auth::Keys::load(), entities, items, biome_table, custom_data_type, generated, menus, sounds })
     }
 }
 
@@ -406,6 +409,20 @@ impl Relay {
             }
             _ => {
                 let b = self.b.clone();
+                {
+                    let ents = &self.ents;
+                    let entity_pos = |id: i32| ents.pos(id);
+                    let mob = |n: &str| b.entities.by_name.get(n).cloned();
+                    let block = |n: &str| -> Option<i32> {
+                        match n.strip_prefix("#state:") {
+                            Some(s) => s.parse::<u32>().ok().map(|s| b.blocks.get(s)),
+                            None => b.blocks.first_state.get(n).map(|&s| b.blocks.get(s)),
+                        }
+                    };
+                    if crate::sounds::Sounds::handle(ss, &b.sounds, name, p, &entity_pos, &mob, &block) {
+                        return;
+                    }
+                }
                 let menus = |id: i32| b.menus.get(id.max(0) as usize).cloned().unwrap_or_default();
                 let cd = b.custom_data_type;
                 let items = &b.items;

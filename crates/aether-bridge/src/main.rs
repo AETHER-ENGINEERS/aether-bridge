@@ -20,6 +20,7 @@ mod probe;
 mod relay;
 mod serve;
 mod session;
+mod sounds;
 
 /// The Bedrock release the schemas and the world card name.
 pub const GAME_VERSION: &str = "1.26.71";
