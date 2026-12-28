@@ -7,6 +7,7 @@
 
 pub mod chunk;
 pub mod conn;
+pub mod slot;
 pub mod token;
 
 use serde_json::Value;

@@ -13,6 +13,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
@@ -23,6 +24,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(ServerCommonPacketListenerImpl.class)
 public abstract class SendMixin {
     @Shadow @Final protected Connection connection;
+
+    /** Item stacks go to bridge players in the form the bridge reads (see BridgeItems). */
+    @ModifyVariable(method = "send(Lnet/minecraft/network/protocol/Packet;Lnet/minecraft/network/PacketSendListener;)V", at = @At("HEAD"), argsOnly = true)
+    private Packet<?> aether$simplifyItems(Packet<?> packet) {
+        if (((BridgeConnection) connection).aether$identity() == null) return packet;
+        return dev.aetherengineers.companion.BridgeItems.rewrite(packet);
+    }
 
     @Inject(method = "send(Lnet/minecraft/network/protocol/Packet;Lnet/minecraft/network/PacketSendListener;)V", at = @At("HEAD"), cancellable = true)
     private void aether$dropModPayloads(Packet<?> packet, PacketSendListener listener, CallbackInfo ci) {

@@ -11,6 +11,7 @@
 
 mod auth;
 mod entities;
+mod inventory;
 mod java;
 mod listen;
 mod probe;

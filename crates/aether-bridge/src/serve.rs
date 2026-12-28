@@ -86,6 +86,14 @@ fn load_bridge() -> Option<Arc<crate::relay::Bridge>> {
         b.blocks.stand_in
     );
     eprintln!(
+        "Items: {} Java items, {} same name, {} renamed, {} stand-ins; {} Bedrock items in the registry.",
+        b.items.ids.len(),
+        b.items.same_name,
+        b.items.renamed,
+        b.items.stand_in,
+        b.items.registry.len()
+    );
+    eprintln!(
         "Entities: {} Java types shown on Bedrock, {} as stand-ins, {} not yet.",
         b.entities.shown,
         b.entities.stand_ins,

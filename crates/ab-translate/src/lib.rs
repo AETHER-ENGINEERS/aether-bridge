@@ -4,6 +4,7 @@
 //! (`mods::<modid>`) work only on this model, never on packets.
 
 pub mod blocks;
+pub mod items;
 
 pub mod mods {
     //! One module per mod that needs code beyond its mapping data (mappings/<modid>/).

@@ -186,7 +186,7 @@ fn handle(ss: &mut Session, p: Packet) {
 }
 
 /// The StartGame both modes share; `pos` at eye height.
-pub fn start_game_packets(ss: &mut Session, pos: (f32, f32, f32), rot: (f32, f32), game_type: &str, dimension: i32) {
+pub fn start_game_packets(ss: &mut Session, pos: (f32, f32, f32), rot: (f32, f32), game_type: &str, dimension: i32, items: Value) {
     let start = json!({
         "Entity ID": {"Actor Unique ID": 1},
         "Runtime ID": {"Actor Runtime ID": 1},
@@ -218,7 +218,7 @@ pub fn start_game_packets(ss: &mut Session, pos: (f32, f32, f32), rot: (f32, f32
     let jigsaw = json!({"nbt": empty_jigsaw_nbt()});
     ss.send(&[
         ("StartGame", start),
-        ("ItemRegistry", json!({})),
+        ("ItemRegistry", items),
         ("JigsawStructureData", json!({"Jigsaw Structure Data Tag": jigsaw})),
         ("VoxelShapes", json!({})),
     ]);
@@ -226,7 +226,7 @@ pub fn start_game_packets(ss: &mut Session, pos: (f32, f32, f32), rot: (f32, f32
 
 fn start_game(ss: &mut Session) {
     let Some(pending) = ss.java_pending.take() else {
-        start_game_packets(ss, SPAWN, (0.0, 0.0), "Creative", 0);
+        start_game_packets(ss, SPAWN, (0.0, 0.0), "Creative", 0, json!({}));
         return;
     };
     let bridge = ss.bridge.clone().unwrap();
@@ -247,7 +247,8 @@ fn start_game(ss: &mut Session) {
     match relay.wait_for_spawn_info(Duration::from_secs(20)) {
         Some(info) => {
             eprintln!("{}: on the Java server at {:.1} {:.1} {:.1}.", ss.who, info.pos.0, info.pos.1, info.pos.2);
-            start_game_packets(ss, (info.pos.0 as f32, info.pos.1 as f32 + 1.62, info.pos.2 as f32), (info.pitch, info.yaw), info.game_type, info.dimension);
+            let items = crate::inventory::registry(&ss.bridge.as_ref().unwrap().items);
+            start_game_packets(ss, (info.pos.0 as f32, info.pos.1 as f32 + 1.62, info.pos.2 as f32), (info.pitch, info.yaw), info.game_type, info.dimension, items);
             ss.relay = Some(relay);
         }
         None => {

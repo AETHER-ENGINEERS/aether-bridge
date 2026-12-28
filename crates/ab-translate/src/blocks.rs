@@ -42,7 +42,7 @@ fn load(path: &std::path::Path) -> Result<Value, TableError> {
 }
 
 /// Java names whose Bedrock block has another name. Patterns are tried after this list.
-const RENAMES: &[(&str, &str)] = &[
+pub const RENAMES: &[(&str, &str)] = &[
     ("cave_air", "air"),
     ("void_air", "air"),
     ("moving_piston", "air"),

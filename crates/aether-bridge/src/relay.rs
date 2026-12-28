@@ -27,6 +27,9 @@ pub struct Bridge {
     /// Keys that verify Xbox Live sign-ins.
     pub keys: crate::auth::Keys,
     pub entities: crate::entities::EntityTable,
+    pub items: ab_translate::items::ItemTable,
+    /// Registry ID of `minecraft:custom_data`, the one component the companion sends bridge players.
+    pub custom_data_type: i32,
 }
 
 impl Bridge {
@@ -48,7 +51,15 @@ impl Bridge {
         let block_states = blocks.ids.len();
         // Mojang's Bedrock entity list sits next to the block list.
         let entities = crate::entities::EntityTable::build(&export.join("entity_types.json"), &bedrock_blocks.with_file_name("mojang-entities.json"))?;
-        Ok(Bridge { java, blocks, block_states, biomes, dims, keys: crate::auth::Keys::load(), entities })
+        let items = ab_translate::items::ItemTable::build(&export.join("items.json"), &bedrock_blocks.with_file_name("mojang-items.json"))?;
+        let custom_data_type = read("data_component_types.json")?
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|c| c["name"] == "minecraft:custom_data")
+            .and_then(|c| c["id"].as_i64())
+            .ok_or("the export has no minecraft:custom_data component type: update the companion")? as i32;
+        Ok(Bridge { java, blocks, block_states, biomes, dims, keys: crate::auth::Keys::load(), entities, items, custom_data_type })
     }
 }
 
@@ -73,6 +84,7 @@ pub struct Relay {
     last_move: Instant,
     on_ground: bool,
     ents: crate::entities::Entities,
+    inv: crate::inventory::Inventory,
 }
 
 fn game_type(mode: u8) -> &'static str {
@@ -95,6 +107,7 @@ fn bedrock_dimension(name: &str) -> i32 {
 impl Relay {
     pub fn new(b: Arc<Bridge>, out: JavaOut, rx: Receiver<JavaEvent>) -> Relay {
         Relay {
+            inv: crate::inventory::Inventory::new(b.custom_data_type),
             b,
             out,
             rx,
@@ -283,7 +296,9 @@ impl Relay {
             }
             _ => {
                 let b = self.b.clone();
-                self.ents.handle(ss, &b.entities, name, p);
+                if !self.inv.handle(ss, &b.items, name, p) {
+                    self.ents.handle(ss, &b.entities, name, p);
+                }
             }
         }
     }
@@ -377,6 +392,14 @@ impl Relay {
             }
             "RequestChunkRadius" => {
                 ss.send(&[("ChunkRadiusUpdated", json!({"Chunk Radius": self.view}))]);
+                true
+            }
+            "MobEquipment" => {
+                // The player picked another hotbar slot.
+                let v = ss.s.decode("MobEquipment", p).unwrap_or(Value::Null);
+                if let Some(slot) = v["Selected Slot"].as_u64().filter(|&s| s < 9) {
+                    self.out.send("set_carried_item", &(slot as i16).to_be_bytes());
+                }
                 true
             }
             _ => false,

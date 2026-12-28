@@ -231,6 +231,13 @@ impl Schemas {
         }
         match typ {
             "string" => {
+                // {"hex": "..."} writes raw bytes (strings that carry binary data, like item user data).
+                if let Some(h) = v.get("hex").and_then(Value::as_str) {
+                    let bytes = unhex(h)?;
+                    put_length(out, bytes.len(), &opts);
+                    out.extend(bytes);
+                    return Ok(());
+                }
                 let st = v.as_str().unwrap_or("");
                 put_length(out, st.len(), &opts);
                 out.extend(st.as_bytes());
