@@ -454,6 +454,33 @@ What could be settled without a console, against Mojang's schemas and notes:
 - **Still for a real client:** the custom block and item definition NBT, which sign-in form a LAN join sends, and how big a
   StartGame a console accepts (ours is about 7 MB before compression with every mod block's looks).
 
+## 15. Consoles joining by address since 26.60 (phone apps) (2026-12-28)
+
+Consoles can't type a server address, so players use a phone app. Since 26.60 the client has no RakNet, so the old apps
+that showed a RakNet LAN game (BedrockTogether, Phantom, MCCompanion) no longer work for consoles
+([DoomHosting: 26.60](https://www.doomhosting.com/blog/minecraft-bedrock-26-60-nethernet-replaces-raknet);
+[Connect Hosting](https://connecthosting.net/blog/minecraft-nethernet-error-bedrock); BedrockTogether's own
+[site](https://bedrocktogether.net/) still describes the RakNet method).
+
+- **What works now:** an app shows a **NetherNet** LAN game (UDP 7551), lets the console join an empty world, and sends a
+  Bedrock Transfer packet with the real server's address. The console then joins that address as a remote server:
+  `GET /v1/join` and `POST /v1/join/{id}` on the server's TCP port, then WebRTC
+  ([FlowLabsWorks/NetherNetProxy](https://github.com/FlowLabsWorks/NetherNetProxy) and its
+  [HOW-IT-WORKS](https://github.com/FlowLabsWorks/NetherNetProxy/blob/main/docs/HOW-IT-WORKS.md); the Android app
+  [7ucg/bedrock-lan-relay](https://github.com/7ucg/bedrock-lan-relay/releases) bundles it; a PS5 on 26.71 joined this way).
+- **HTTPS:** a 26.70 console does those two requests over HTTPS only, with a publicly trusted certificate for a host name
+  (bedrock-lan-relay v1.2 and v1.2.3; NetherNetProxy's README). A bare IP is HTTP only, which current consoles refuse;
+  bedrock-lan-relay offers an optional relay service that gives a server a name with a certificate.
+- **Other routes:** BedrockConnect 1.72.0 added NetherNet ([release](https://github.com/Pugmatt/BedrockConnect/releases/tag/1.72.0));
+  DNS redirects stopped working on consoles with 1.26.70 ([BedrockDNS](https://bedrockdns.com/en/)); Friends-tab
+  announcing needs an Xbox account (MCXboxBroadcast), which this project doesn't use.
+- **The server's side** (Mojang's [NetherNet onboarding guide](https://mojang.github.io/bedrock-protocol-docs/guides/nether-net-onboarding-guide/)):
+  the answer must carry `a=identity`, a base64 JSON envelope whose assertion holds a self-issued JWT with the operator's
+  long-lived public key (`cpk`, a JWK) signed by it, and a detached ES384 JWS over the answer's fingerprint lines. Over
+  plain HTTP the client pins `cpk` on first use and shows the player its fingerprint once; over HTTPS the certificate is
+  the anchor. Full ICE, no trickle; the answer must hold a candidate the client can reach (a public address for players
+  outside the network).
+
 ## Open questions, in order
 
 1. The NetherNet LAN discovery format and the 26.70 reliable/ack signals: implemented from the sources (§11). Confirm with

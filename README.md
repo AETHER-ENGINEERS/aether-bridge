@@ -65,6 +65,22 @@ own block models and textures at start, sends it to each Bedrock player, and def
 client's own Bedrock textures by path: put Mojang's `resource_pack/blocks.json` (as `bedrock-blocks-rp.json`) and
 `resource_pack/textures/terrain_texture.json` from Mojang/bedrock-samples next to `mojang-blocks.json`.
 
+### Consoles joining by address (phone apps, and players away from home)
+
+Consoles can't type an address, so players use a phone app that shows a LAN game and hands the console the server's
+address (since Bedrock 26.60 that's a NetherNet app, such as bedrock-lan-relay's console mode; RakNet-era apps no longer
+work). The bridge answers those joins too: NetherNet signalling on TCP `AB_SIGNAL_PORT` (default 19132), then WebRTC on
+the UDP ports in `AB_RTC_PORTS` (for example `19133-19163`).
+
+- Its operator identity (the key consoles pin) is made on first start in `AB_VAULT_DIR` (default
+  `aether-bridge-vault/`, ignored by git). Back it up and keep it private: a new key makes every player confirm again. The
+  bridge prints the key's fingerprint, so players can check the console's one-time prompt.
+- Consoles from 26.70 sign in to remote servers over HTTPS only, with a certificate for a host name. Give the bridge
+  `AB_TLS_CERT` and `AB_TLS_KEY` (PEM files for your host name); without them it serves plain HTTP, which works for
+  clients that accept it.
+- For players outside your network: forward TCP `AB_SIGNAL_PORT` and the UDP range to the bridge's machine, and set
+  `AB_PUBLIC_ADDR` to your public IP (the address the console's app is given should be your host name).
+
 AutoModpack: the bridge answers AutoModpack's login check (its handshake, and "nothing to install"), so a server with
 `requireAutoModpackOnClient: true` keeps that setting for Java players and still lets Bedrock players in.
 

@@ -12,3 +12,6 @@ companion/build/
 companion/.gradle/
 companion/run/
 companion/runs/
+
+# The bridge's own secrets (operator key): never commit
+aether-bridge-vault/

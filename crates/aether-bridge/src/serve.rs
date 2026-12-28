@@ -102,6 +102,78 @@ fn load_bridge() -> Option<Arc<crate::relay::Bridge>> {
     Some(Arc::new(b))
 }
 
+/// Signalling for consoles joining by address (through a phone app, or from outside the network):
+/// HTTP, or HTTPS when `AB_TLS_CERT` and `AB_TLS_KEY` name PEM files, on TCP `AB_SIGNAL_PORT`
+/// (default 19132). The answer carries the operator identity, made on first start in
+/// `AB_VAULT_DIR` (default `aether-bridge-vault`). `AB_RTC_PORTS` (`first-last`) fixes the UDP
+/// ports for the sessions, and `AB_PUBLIC_ADDR` is the host's public IP for players outside.
+fn remote_signalling(cfg: &Config, schemas: Arc<ab_bedrock::schema::Schemas>, bridge: Option<Arc<crate::relay::Bridge>>) {
+    let port: u16 = std::env::var("AB_SIGNAL_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(19132);
+    let vault = std::env::var("AB_VAULT_DIR").unwrap_or_else(|_| "aether-bridge-vault".into());
+    let key = match ab_nethernet::identity::OperatorKey::load_or_create(vault.as_ref()) {
+        Ok(k) => Arc::new(k),
+        Err(e) => {
+            eprintln!("Can't set up the operator identity in {vault}: {e}; joining by address is off.");
+            return;
+        }
+    };
+    let tls = match (std::env::var("AB_TLS_CERT"), std::env::var("AB_TLS_KEY")) {
+        (Ok(c), Ok(k)) => match ab_nethernet::http::tls_config(c.as_ref(), k.as_ref()) {
+            Ok(t) => Some(t),
+            Err(e) => {
+                eprintln!("Can't read the TLS certificate or key ({e}); serving plain HTTP.");
+                None
+            }
+        },
+        _ => None,
+    };
+    let ports = std::env::var("AB_RTC_PORTS").ok().and_then(|r| {
+        let (a, b) = r.split_once('-')?;
+        Some(a.trim().parse::<u16>().ok()?..=b.trim().parse::<u16>().ok()?)
+    });
+    let public: Option<IpAddr> = std::env::var("AB_PUBLIC_ADDR").ok().and_then(|a| a.parse().ok());
+    let info = serde_json::json!({
+        "name": cfg.server_name,
+        "protocol": schemas.protocol,
+        "version": crate::GAME_VERSION,
+        "level": cfg.level_name,
+        "players": 0,
+        "maxPlayers": cfg.max_players,
+        "gameType": 0,
+    })
+    .to_string();
+    let https = tls.is_some();
+    let ports_note = ports.as_ref().map(|r| format!(", UDP {}-{}", r.start(), r.end())).unwrap_or_default();
+    let handlers = Arc::new(ab_nethernet::http::Handlers {
+        info: Box::new(move || info.clone()),
+        offer: Box::new(move |from, offer| {
+            let local_ip = local_ip_toward(from.ip());
+            let (answer, peer) = match ab_nethernet::rtc::accept_with(offer, local_ip, ports.clone(), public.map(|ip| SocketAddr::new(ip, 0))) {
+                Ok(x) => x,
+                Err(e) => {
+                    eprintln!("{from}: can't accept a remote offer: {e:?}");
+                    return None;
+                }
+            };
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+            let answer = ab_nethernet::identity::with_identity(&answer, &key, now);
+            eprintln!("{from}: join by address, answering.");
+            let (schemas, bridge) = (schemas.clone(), bridge.clone());
+            std::thread::spawn(move || session::run(peer, schemas, from, bridge));
+            Some(answer)
+        }),
+    });
+    let fingerprint = ab_nethernet::identity::OperatorKey::load_or_create(vault.as_ref()).map(|k| k.fingerprint()).unwrap_or_default();
+    match ab_nethernet::http::serve(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port), tls, handlers) {
+        Ok(()) => eprintln!(
+            "Joining by address: {} on TCP {port}{}. Operator key fingerprint (players see it once): {fingerprint}",
+            if https { "HTTPS" } else { "HTTP" },
+            ports_note
+        ),
+        Err(e) => eprintln!("Can't listen on TCP {port} for joining by address: {e}"),
+    }
+}
+
 pub fn run(cfg: Config) {
     let schemas = Arc::new(crate::schemas());
     let bridge = load_bridge();
@@ -130,6 +202,7 @@ pub fn run(cfg: Config) {
         connection_type: 4,
     };
     let card_hex = card.to_hex();
+    remote_signalling(&cfg, schemas.clone(), bridge.clone());
     eprintln!("Aether Bridge on the LAN as \"{}\" (network ID {network_id}), UDP {}.", cfg.server_name, ab_nethernet::LAN_DISCOVERY_PORT);
 
     let mut pending: HashMap<(u64, u64), Pending> = HashMap::new();

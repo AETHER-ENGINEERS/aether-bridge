@@ -83,6 +83,10 @@ entities, entity metadata (names, babies, armour on others), item names and lore
 - Render-diff and replay checks in the loop, and the status board climbing towards "exact".
 
 ## Phase 8: away from home (December, or earlier if wanted)
+*Status (2026-12-28): no Xbox account or session announce: players use a phone app that hands the console the server's
+address. Built: remote-server NetherNet signalling (HTTP or HTTPS) with a self-issued operator identity kept in the
+bridge's vault, a fixed UDP port range, and the public address as a candidate. Probe-tested by address; HTTPS untested
+without a real certificate.*
 - Xbox Live session announce (a bot account owned by the operator, its keys in the bridge's own vault), so friends can join from their own
   homes, on Xbox or PS5.
 - Hardening: login fuzzing, flood limits *only* on the pre-login path (which is what attacks hit), and auto-reconnect.

@@ -20,9 +20,22 @@ fn fail(msg: &str) -> ! {
     std::process::exit(1)
 }
 
+/// One HTTP request, plain text: returns (status line, body).
+fn http(addr: &str, req: &str) -> Option<(String, String)> {
+    use std::io::{Read, Write};
+    let mut c = std::net::TcpStream::connect(addr).ok()?;
+    c.write_all(req.as_bytes()).ok()?;
+    let mut out = String::new();
+    c.read_to_string(&mut out).ok()?;
+    let (head, body) = out.split_once("\r\n\r\n")?;
+    Some((head.lines().next()?.to_string(), body.to_string()))
+}
+
 pub fn run(host: Option<String>) {
     let s = crate::schemas();
-    let target: SocketAddr = format!("{}:{}", host.as_deref().unwrap_or("127.0.0.1"), ab_nethernet::LAN_DISCOVERY_PORT)
+    let remote = host.as_deref().and_then(|h| h.strip_prefix("http://")).map(|h| h.trim_end_matches('/').to_string());
+    let lan_host = if remote.is_some() { "127.0.0.1" } else { host.as_deref().unwrap_or("127.0.0.1") };
+    let target: SocketAddr = format!("{}:{}", lan_host, ab_nethernet::LAN_DISCOVERY_PORT)
         .parse()
         .unwrap_or_else(|_| fail("bad host"));
     let disc = UdpSocket::bind("0.0.0.0:0").unwrap();
@@ -31,10 +44,14 @@ pub fn run(host: Option<String>) {
     let me: u64 = rand::random::<u64>() >> 1;
     let version = discovery::VERSION_26_70;
 
+    let mut buf = [0u8; 4096];
+    if let Some(addr) = &remote {
+        let (status, body) = http(addr, "GET /v1/join HTTP/1.1\r\nHost: x\r\n\r\n").unwrap_or_else(|| fail("no answer to GET /v1/join"));
+        println!("1. GET /v1/join: {status}: {body}");
+    }
     // 1. Discovery.
     let req = discovery::Packet { sender: me, version, body: Body::Request }.seal();
-    let mut buf = [0u8; 4096];
-    let (host_id, card) = (0..25)
+    let (host_id, card) = if remote.is_some() { (0, String::new()) } else { (0..25)
         .find_map(|_| {
             disc.send_to(&req, target).ok()?;
             let (n, _) = disc.recv_from(&mut buf).ok()?;
@@ -43,8 +60,10 @@ pub fn run(host: Option<String>) {
                 _ => None,
             }
         })
-        .unwrap_or_else(|| fail("no discovery response"));
-    println!("1. discovery: host {host_id}, card {} bytes", card.len() / 2);
+        .unwrap_or_else(|| fail("no discovery response")) };
+    if remote.is_none() {
+        println!("1. discovery: host {host_id}, card {} bytes", card.len() / 2);
+    }
 
     // 2. Offer over reliable LAN signalling.
     let local_ip: IpAddr = if target.ip().is_loopback() { target.ip() } else { "0.0.0.0".parse().unwrap() };
@@ -60,7 +79,14 @@ pub fn run(host: Option<String>) {
     let offer_pk =
         discovery::Packet { sender: me, version, body: Body::Reliable { recipient: host_id, nonce: 1, sequence: 1, data: text } }.seal();
     let mut acked = false;
-    let answer = (0..50)
+    let answer = if let Some(addr) = &remote {
+        let sdp = offer.to_sdp_string();
+        let req = format!("POST /v1/join/{me} HTTP/1.1\r\nHost: x\r\nContent-Type: application/sdp\r\nContent-Length: {}\r\n\r\n{sdp}", sdp.len());
+        let (status, body) = http(addr, &req).unwrap_or_else(|| fail("no answer to the POST"));
+        println!("2. POST /v1/join: {status}; a=identity {}", if body.contains("a=identity:") { "present" } else { "MISSING" });
+        acked = true;
+        Signal { kind: Kind::ConnectResponse, connection_id: conn_id, data: body.replace("a=identity:", "a=x-identity:") }
+    } else { (0..50)
         .find_map(|_| {
             if !acked {
                 disc.send_to(&offer_pk, target).ok()?;
@@ -80,7 +106,7 @@ pub fn run(host: Option<String>) {
                 _ => None,
             }
         })
-        .unwrap_or_else(|| fail("no answer to the offer"));
+        .unwrap_or_else(|| fail("no answer to the offer")) };
     if answer.kind != Kind::ConnectResponse {
         fail(&format!("host answered {:?} {}", answer.kind, answer.data));
     }

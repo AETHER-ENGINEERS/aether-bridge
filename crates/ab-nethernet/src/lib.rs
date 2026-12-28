@@ -5,6 +5,8 @@
 //! fragment header, and (later) HTTP signalling (`GET /v1/join`, `POST /v1/join/{networkId}`).
 
 pub mod discovery;
+pub mod http;
+pub mod identity;
 pub mod rtc;
 pub mod signal;
 

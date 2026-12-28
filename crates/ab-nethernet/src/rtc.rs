@@ -35,7 +35,24 @@ pub enum RtcSetupError {
 /// Accept a client's SDP offer: bind a UDP socket on `local_ip`, answer, and run the connection
 /// on its own thread. Returns the SDP answer to send back and the application side.
 pub fn accept(offer: &str, local_ip: IpAddr) -> Result<(String, Peer), RtcSetupError> {
-    let socket = UdpSocket::bind(SocketAddr::new(local_ip, 0)).map_err(RtcSetupError::Io)?;
+    accept_with(offer, local_ip, None, None)
+}
+
+/// Like [`accept`], with a UDP port from `ports` (so a host can forward a fixed range) and, for
+/// players outside the network, the host's public address as a server-reflexive candidate.
+pub fn accept_with(
+    offer: &str,
+    local_ip: IpAddr,
+    ports: Option<std::ops::RangeInclusive<u16>>,
+    public: Option<SocketAddr>,
+) -> Result<(String, Peer), RtcSetupError> {
+    let socket = match ports {
+        Some(range) => range
+            .clone()
+            .find_map(|p| UdpSocket::bind(SocketAddr::new(local_ip, p)).ok())
+            .ok_or_else(|| RtcSetupError::Io(std::io::Error::other(format!("no free UDP port in {range:?}"))))?,
+        None => UdpSocket::bind(SocketAddr::new(local_ip, 0)).map_err(RtcSetupError::Io)?,
+    };
     let local = socket.local_addr().map_err(RtcSetupError::Io)?;
     let mut rtc = RtcConfig::new()
         .set_crypto_provider(Arc::new(str0m_rust_crypto::default_provider()))
@@ -43,6 +60,13 @@ pub fn accept(offer: &str, local_ip: IpAddr) -> Result<(String, Peer), RtcSetupE
         .build(Instant::now());
     let candidate = Candidate::host(local, "udp").map_err(|e| RtcSetupError::Offer(e.to_string()))?;
     rtc.add_local_candidate(candidate);
+    if let Some(p) = public {
+        // The public side of the host's forwarded port.
+        let public = SocketAddr::new(p.ip(), if p.port() == 0 { local.port() } else { p.port() });
+        if let Ok(c) = Candidate::server_reflexive(public, local, "udp") {
+            rtc.add_local_candidate(c);
+        }
+    }
     let offer = SdpOffer::from_sdp_string(offer).map_err(|e| RtcSetupError::Offer(e.to_string()))?;
     let answer = rtc.sdp_api().accept_offer(offer).map_err(|e| RtcSetupError::Offer(e.to_string()))?;
     let (in_tx, in_rx) = mpsc::channel();

@@ -33,7 +33,13 @@ version = "0.0.1"
 dependencies = [
  "ab-wire",
  "aes 0.8.4",
+ "base64",
  "hmac 0.12.1",
+ "p384 0.13.1",
+ "rand_core 0.6.4",
+ "rustls",
+ "rustls-pemfile",
+ "serde_json",
  "sha2 0.10.9",
  "str0m",
  "str0m-rust-crypto",
@@ -1714,6 +1720,15 @@ dependencies = [
  "rustls-webpki",
  "subtle",
  "zeroize",
+]
+
+[[package]]
+name = "rustls-pemfile"
+version = "2.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dce314e5fee3f39953d46bb63bb8a46d40c2f8fb7cc5a3b6cab2bde9721d6e50"
+dependencies = [
+ "rustls-pki-types",
 ]
 
 [[package]]
