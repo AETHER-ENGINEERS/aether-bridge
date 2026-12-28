@@ -96,6 +96,13 @@ impl EntityTable {
                 t.player = id as i32;
                 continue;
             }
+            if name == "minecraft:falling_block" {
+                // Not in Bedrock's spawnable list, but an actor the protocol has (and how Create's
+                // contraptions reach Bedrock, through the companion).
+                t.kinds[id as usize] = Some(name.to_string());
+                t.shown += 1;
+                continue;
+            }
             let path = name.strip_prefix("minecraft:");
             let candidate = match path {
                 Some(p) => RENAMES.iter().find(|(j, _)| *j == p).map(|(_, b)| format!("minecraft:{b}")).unwrap_or_else(|| name.to_string()),
@@ -386,6 +393,7 @@ impl Entities {
         let kind = r.java_varint().unwrap_or(-1);
         let pos = (f64be(&mut r), f64be(&mut r), f64be(&mut r));
         let (pitch, yaw, head) = (r.u8().unwrap_or(0), r.u8().unwrap_or(0), r.u8().unwrap_or(0));
+        let data = r.java_varint().unwrap_or(0);
         let runtime = rid(id);
         if kind == table.player {
             let name = self.names.get(&uuid).cloned().unwrap_or_else(|| "Player".into());
@@ -420,6 +428,17 @@ impl Entities {
                 "Y Body Rotation": angle(yaw),
             }),
         )]);
+        if identifier == "minecraft:falling_block" {
+            // Which block it is (actor data 2, the variant), and no gravity: it goes where the server says.
+            let block = self.bridge.as_ref().map(|b| b.blocks.get(data as u32)).unwrap_or(0);
+            ss.send(&[(
+                "SetActorData",
+                json!({"Target Runtime ID": {"Actor Runtime ID": runtime}, "Actor Data": {"Data": [
+                    {"ID": 0, "Payload": {"variant": 7, "value": {"Value": 1i64 << 35}}},
+                    {"ID": 2, "Payload": {"variant": 2, "value": {"Value": block}}},
+                ]}}),
+            )]);
+        }
         self.actors.insert(id, Actor { runtime, player: false, pos, yaw, pitch, head });
     }
 }

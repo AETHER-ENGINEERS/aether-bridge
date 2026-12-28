@@ -49,6 +49,11 @@ public final class AetherCompanion {
             throw new IllegalStateException("Aether Companion can't set up " + DIR.toAbsolutePath(), e);
         }
         NeoForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, ServerStartedEvent.class, e -> Export.write(e.getServer(), DIR.resolve("export")));
+        if (net.neoforged.fml.ModList.get().isLoaded("create")) {
+            NeoForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, net.neoforged.neoforge.event.tick.ServerTickEvent.Post.class,
+                    e -> ContraptionMirror.tick(e.getServer()));
+            LOG.info("Aether Companion mirrors Create contraptions to bridge players.");
+        }
     }
 
     public static BridgeTokens tokens() {
