@@ -435,6 +435,25 @@ varuint lengths, `oneOf` as a varuint index, untyped fields as network NBT) are 
 packets for StartGame, ResourcePackStack and JigsawStructureData with no bytes left over. Where a schema's conditions
 can't be expressed (LevelChunk's request-mode limit and cache list), the bridge writes the packet by hand.
 
+## 14. Offline checks before the first real client (2026-12-28)
+
+What could be settled without a console, against Mojang's schemas and notes:
+
+- **Constant-led `oneOf` alternatives are their own discriminator.** Where every alternative's first field is a constant
+  (item stack request actions, entity data entries, recipe item descriptors), the wire has that one byte and no separate
+  index. Mojang's description of ItemStackRequest actions says so ("Each entry starts with an ItemStackRequestActionType
+  byte"), and the entity data entry format (`key | type | value`) matches. The codec follows this rule now; before, entity
+  data didn't encode at all.
+- **Bare `integer` fields are signed varints.** `ItemStackNetIdVariant` has no size; Mojang's developer note on it says it
+  projects to "its canonical single signed-VarInt encoding". The codec reads and writes bare integers that way.
+- **Item moves:** a request built from the schema reads the same with the bridge's own reader (a test in
+  `containers.rs`). What a real client sends still decides it.
+- **Entity flag bits:** Mojang's notes name `ActorFlags` and `ActorDataIDs` entries but publish no values, so the bit
+  numbers (baby 11, show name 14 and 15, breathing 35, gravity 48) and data keys (name 4, variant 2, scale 38) stay to
+  confirm on a real client.
+- **Still for a real client:** the custom block and item definition NBT, which sign-in form a LAN join sends, and how big a
+  StartGame a console accepts (ours is about 7 MB before compression with every mod block's looks).
+
 ## Open questions, in order
 
 1. The NetherNet LAN discovery format and the 26.70 reliable/ack signals: implemented from the sources (§11). Confirm with

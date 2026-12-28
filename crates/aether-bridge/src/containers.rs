@@ -626,3 +626,33 @@ mod tests {
         assert_eq!(r[0].actions[0].dst, (59, 0));
     }
 }
+
+#[cfg(test)]
+mod schema_cross_check {
+    use super::*;
+
+    /// A request built from Mojang's schema (one-byte action types, as the discriminator rule
+    /// gives) reads the same with our hand-written reader.
+    #[test]
+    fn schema_request_matches_reader() {
+        let Ok(d) = std::env::var("AB_PROTOCOL_DOCS") else { return };
+        let s = ab_bedrock::schema::Schemas::open(d).unwrap();
+        let slot = |c: &str, n: u8| json!({"Full container name.": {"Container Name": c}, "Slot": n, "Net Id Variant": 0});
+        let v = json!({"Requests": [{
+            "Client Request Id": {"ID": -3},
+            "Actions": [
+                {"variant": 0, "value": {"Amount": 5, "Source": slot("LevelEntityContainer", 2), "Destination": slot("CursorContainer", 0)}},
+                {"variant": 1, "value": {"Amount": 1, "Source": slot("CursorContainer", 0), "Destination": slot("CombinedHotbarAndInventoryContainer", 9)}},
+            ],
+            "Strings To Filter": ["New name"],
+            "StringsToFilterOrigin": 0,
+        }]});
+        let b = s.encode("ItemStackRequest", &v).expect("the schema encodes the request");
+        let r = parse_requests(&b).expect("our reader reads the schema's bytes");
+        assert_eq!(r[0].id, -3);
+        assert_eq!(r[0].actions.len(), 2);
+        assert_eq!((r[0].actions[0].kind, r[0].actions[0].amount, r[0].actions[0].src), (0, 5, (7, 2)));
+        assert_eq!(r[0].actions[1].dst, (12, 9));
+        assert_eq!(r[0].strings, vec!["New name".to_string()]);
+    }
+}

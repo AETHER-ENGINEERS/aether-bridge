@@ -188,6 +188,11 @@ impl Schemas {
             }
         }
         match typ {
+            // A bare integer (no size): a signed varint (Mojang's note on ItemStackNetIdVariant).
+            "integer" => {
+                let v = r.varuint()?;
+                Ok(json!(((v >> 1) as i64) ^ -((v & 1) as i64)))
+            }
             "string" => {
                 let len = length(r, &opts)?;
                 Ok(Value::String(String::from_utf8_lossy(r.take(len)?).into_owned()))
@@ -262,6 +267,11 @@ impl Schemas {
             }
         }
         match typ {
+            "integer" => {
+                let x = v.as_i64().unwrap_or(0);
+                put_varuint(out, ((x << 1) ^ (x >> 63)) as u64);
+                Ok(())
+            }
             "string" => {
                 // {"hex": "..."} writes raw bytes (strings that carry binary data, like item user data).
                 if let Some(h) = v.get("hex").and_then(Value::as_str) {
