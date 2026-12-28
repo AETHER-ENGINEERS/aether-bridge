@@ -51,6 +51,11 @@ public final class BridgeItems {
         return out;
     }
 
+    /** A trade cost without its component conditions (the bridge reads item and count only). */
+    private static net.minecraft.world.item.trading.ItemCost plain(net.minecraft.world.item.trading.ItemCost c) {
+        return new net.minecraft.world.item.trading.ItemCost(c.item(), c.count(), net.minecraft.core.component.DataComponentPredicate.EMPTY);
+    }
+
     /** The same packet with simplified stacks, or the packet itself when it carries none. */
     public static Packet<?> rewrite(Packet<?> p) {
         if (p instanceof ClientboundContainerSetContentPacket c) {
@@ -65,6 +70,19 @@ public final class BridgeItems {
             List<Pair<net.minecraft.world.entity.EquipmentSlot, ItemStack>> slots = new ArrayList<>();
             c.getSlots().forEach(pair -> slots.add(Pair.of(pair.getFirst(), simplify(pair.getSecond()))));
             return new ClientboundSetEquipmentPacket(c.getEntity(), slots);
+        }
+        if (p instanceof net.minecraft.network.protocol.game.ClientboundMerchantOffersPacket c) {
+            var offers = new net.minecraft.world.item.trading.MerchantOffers();
+            for (var o : c.getOffers()) {
+                var a = plain(o.getItemCostA());
+                var b = o.getItemCostB().map(BridgeItems::plain);
+                var n = new net.minecraft.world.item.trading.MerchantOffer(a, b, simplify(o.getResult()), o.getUses(), o.getMaxUses(), o.getXp(),
+                        o.getPriceMultiplier(), o.getDemand());
+                n.setSpecialPriceDiff(o.getSpecialPriceDiff());
+                offers.add(n);
+            }
+            return new net.minecraft.network.protocol.game.ClientboundMerchantOffersPacket(c.getContainerId(), offers, c.getVillagerLevel(),
+                    c.getVillagerXp(), c.showProgress(), c.canRestock());
         }
         if (p instanceof ClientboundSetEntityDataPacket c) {
             boolean any = c.packedItems().stream().anyMatch(v -> v.serializer() == EntityDataSerializers.ITEM_STACK);

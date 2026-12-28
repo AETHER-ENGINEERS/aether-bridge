@@ -181,6 +181,14 @@ fn bedrock_dimension(name: &str) -> i32 {
 
 impl Relay {
     pub fn new(b: Arc<Bridge>, out: JavaOut, rx: Receiver<JavaEvent>) -> Relay {
+        let containers_for = |b: &Arc<Bridge>| {
+            let (b1, b2) = (b.clone(), b.clone());
+            crate::containers::Containers::new(
+                Box::new(move |id| b1.items.registry.iter().find(|i| i.id == id).map(|i| i.name.clone()).unwrap_or_else(|| "minecraft:air".into())),
+                Box::new(move |j| b2.items.get(j)),
+            )
+        };
+        let containers = containers_for(&b);
         Relay {
             inv: crate::inventory::Inventory::new(b.custom_data_type),
             ents: crate::entities::Entities::new(b.clone()),
@@ -196,7 +204,7 @@ impl Relay {
             last_move: Instant::now(),
             on_ground: true,
             sequence: 0,
-            containers: Default::default(),
+            containers,
             chunks: HashMap::new(),
             changed: HashMap::new(),
             feet: (0, 0, 0),
@@ -557,6 +565,7 @@ impl Relay {
                 let t = &v["Transaction"]["value"];
                 let runtime = t["Runtime Id"]["Actor Runtime ID"].as_u64().unwrap_or(0);
                 let Some(java_id) = runtime.checked_sub(100).map(|x| x as u32 as i32) else { return true };
+                self.containers.last_entity = Some(runtime);
                 let mut w = Writer::new();
                 w.java_varint(java_id);
                 match t["Action Type"].as_str().unwrap_or("") {

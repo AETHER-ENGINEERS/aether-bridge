@@ -22,6 +22,7 @@ fn bedrock_window(java: i32) -> u32 {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Ui {
+    Merchant,
     Chest,
     Furnace(u32, &'static str),
     Hopper,
@@ -36,12 +37,14 @@ impl Ui {
             "minecraft:smoker" => Ui::Furnace(28, "minecraft:smoker"),
             "minecraft:hopper" => Ui::Hopper,
             "minecraft:generic_3x3" => Ui::Dispenser,
+            "minecraft:merchant" => Ui::Merchant,
             _ => Ui::Chest,
         }
     }
 
     fn container_type(self) -> u32 {
         match self {
+            Ui::Merchant => 15,
             Ui::Chest => 0,
             Ui::Furnace(t, _) => t,
             Ui::Hopper => 8,
@@ -51,7 +54,7 @@ impl Ui {
 
     fn block(self) -> &'static str {
         match self {
-            Ui::Chest => "minecraft:chest",
+            Ui::Merchant | Ui::Chest => "minecraft:chest",
             Ui::Furnace(_, b) => b,
             Ui::Hopper => "minecraft:hopper",
             Ui::Dispenser => "minecraft:dispenser",
@@ -60,6 +63,7 @@ impl Ui {
 
     fn container_name(self) -> &'static str {
         match self {
+            Ui::Merchant => "TradeIngredient1Container",
             Ui::Chest => "LevelEntityContainer",
             Ui::Furnace(..) => "FurnaceIngredientContainer",
             Ui::Hopper => "LevelEntityContainer",
@@ -79,12 +83,16 @@ pub struct Open {
     slots: Vec<(i16, i32)>,
 }
 
-#[derive(Default)]
 pub struct Containers {
+    /// Bedrock item ID → name, and Java item ID → Bedrock item ID (for trades).
+    pub item_name: Box<dyn Fn(i16) -> String + Send>,
+    pub java_item: Box<dyn Fn(i32) -> i16 + Send>,
     pub open: Option<Open>,
     state_id: i32,
     /// The block the player last clicked, and when.
     pub last_click: Option<((i32, i32, i32), std::time::Instant)>,
+    /// The entity the player last used (a villager, a citizen, a shopkeeper), as a Bedrock ID.
+    pub last_entity: Option<u64>,
     request_warned: bool,
 }
 
@@ -93,6 +101,10 @@ fn block_pos(p: (i32, i32, i32)) -> Value {
 }
 
 impl Containers {
+    pub fn new(item_name: Box<dyn Fn(i16) -> String + Send>, java_item: Box<dyn Fn(i32) -> i16 + Send>) -> Containers {
+        Containers { item_name, java_item, open: None, state_id: 0, last_click: None, last_entity: None, request_warned: false }
+    }
+
     /// Java → Bedrock. `menu_name` maps a Java menu type ID to its name; `restore` gives the block
     /// that's really at a position (to put back after a fake container block).
     #[allow(clippy::too_many_arguments)]
@@ -174,6 +186,10 @@ impl Containers {
                 }
                 true
             }
+            "merchant_offers" => {
+                self.trade_screen(ss, p, read_slot);
+                true
+            }
             "container_close" => {
                 self.close_bedrock(ss, restore, true);
                 true
@@ -184,6 +200,10 @@ impl Containers {
 
     fn show(&mut self, ss: &mut Session) {
         let Some(open) = self.open.as_mut() else { return };
+        if open.ui == Ui::Merchant {
+            open.shown = true; // the trade screen opens with the offers (merchant_offers)
+            return;
+        }
         let base = open.positions[0];
         let double = open.ui == Ui::Chest && open.size > 27;
         if double {
@@ -214,6 +234,86 @@ impl Containers {
             ),
         ]);
         open.shown = true;
+    }
+
+    /// Java `merchant_offers` → Bedrock's trade screen (UpdateTrade) with the offers as NBT.
+    fn trade_screen(&mut self, ss: &mut Session, p: &[u8], read_slot: &mut dyn FnMut(&[u8], &mut Reader) -> Option<(i16, i32)>) {
+        use ab_bedrock::nbt::{Tag, compound};
+        let Some(open) = &self.open else { return };
+        let mut r = Reader::new(p);
+        let _window = r.java_varint();
+        let n = r.java_varint().unwrap_or(0);
+        let item_name = &self.item_name;
+        let java_item = &self.java_item;
+        let item = |id: i16, count: i32| {
+            compound([
+                ("Name", Tag::String(item_name(id))),
+                ("Count", Tag::Byte(count.clamp(0, 127) as i8)),
+                ("Damage", Tag::Int(0)),
+            ])
+        };
+        let cost = |r: &mut Reader| -> Option<(i16, i32)> {
+            let id = r.java_varint().ok()?;
+            let count = r.java_varint().ok()?;
+            let preds = r.java_varint().ok()?;
+            if preds != 0 {
+                return None; // the companion strips them; without it, we can't read on
+            }
+            Some((java_item(id), count))
+        };
+        let mut recipes = Vec::new();
+        for i in 0..n {
+            let Some((a, ac)) = cost(&mut r) else { return };
+            let Some((s, sc)) = read_slot(p, &mut r) else { return };
+            let b = if r.u8().unwrap_or(0) == 1 {
+                let Some(b) = cost(&mut r) else { return };
+                Some(b)
+            } else {
+                None
+            };
+            let _out_of_stock = r.u8();
+            let i4 = |r: &mut Reader| r.bytes(4).map(|x| i32::from_be_bytes(x.try_into().unwrap())).unwrap_or(0);
+            let (uses, max_uses, xp, special) = (i4(&mut r), i4(&mut r), i4(&mut r), i4(&mut r));
+            let mult = r.bytes(4).map(|x| f32::from_be_bytes(x.try_into().unwrap())).unwrap_or(0.0);
+            let demand = i4(&mut r);
+            let mut entries = vec![
+                ("buyA".to_string(), item(a, ac + special)),
+                ("buyCountA".to_string(), Tag::Int(ac + special)),
+                ("sell".to_string(), item(s, sc)),
+                ("uses".to_string(), Tag::Int(uses)),
+                ("maxUses".to_string(), Tag::Int(max_uses)),
+                ("traderExp".to_string(), Tag::Int(xp)),
+                ("rewardExp".to_string(), Tag::Byte(1)),
+                ("priceMultiplierA".to_string(), Tag::Float(mult)),
+                ("priceMultiplierB".to_string(), Tag::Float(0.0)),
+                ("demand".to_string(), Tag::Int(demand)),
+                ("tier".to_string(), Tag::Int(0)),
+                ("netId".to_string(), Tag::Int(i + 1)),
+            ];
+            if let Some((bi, bc)) = b {
+                entries.push(("buyB".into(), item(bi, bc)));
+                entries.push(("buyCountB".into(), Tag::Int(bc)));
+            }
+            recipes.push(Tag::Compound(entries));
+        }
+        let level = r.java_varint().unwrap_or(1).max(1);
+        let data = compound([("Recipes", Tag::List(10, recipes)), ("TierExpRequirements", Tag::List(10, vec![compound([("0", Tag::Int(0))])]))]);
+        let villager = self.last_entity.unwrap_or(0) as i64;
+        ss.send(&[(
+            "UpdateTrade",
+            json!({
+                "Container Id": bedrock_window(open.java),
+                "Type": 15,
+                "Size": 0,
+                "Trader Tier": level - 1,
+                "Entity Unique Id": {"Actor Unique ID": villager},
+                "Last Trading Player": {"Actor Unique ID": 1},
+                "Display Name": open.title,
+                "Use New Trade Screen": true,
+                "Using Economy Trade": true,
+                "Data": {"nbt": ab_bedrock::schema::hex(&data.to_network())},
+            }),
+        )]);
     }
 
     fn send_contents(&self, ss: &mut Session) {
@@ -310,6 +410,16 @@ impl Containers {
                             click(s, 0, 0);
                         }
                     }
+                    12 if self.open.as_ref().map(|o| o.ui == Ui::Merchant).unwrap_or(false) => {
+                        // A trade: choose it, then take the result into the inventory, once per craft.
+                        let mut w = Writer::new();
+                        w.java_varint(a.amount as i32 - 1);
+                        out.send("select_trade", &w.into_inner());
+                        for _ in 0..a.times.max(1) {
+                            click(2, 0, 1);
+                        }
+                        break;
+                    }
                     3 => match self.java_slot(a.src.0, a.src.1) {
                         Some(s) => click(s, if a.amount > 1 { 1 } else { 0 }, 4),
                         None => click(-999, 0, 0), // drop what's on the cursor
@@ -327,7 +437,9 @@ impl Containers {
 
 struct Action {
     kind: u8,
+    /// For crafts: the recipe network ID.
     amount: u8,
+    times: u8,
     amount_is_half: bool,
     src: (u8, u8),
     dst: (u8, u8),
@@ -370,25 +482,34 @@ fn parse_requests(p: &[u8]) -> Option<Vec<Request>> {
                     let amount = r.u8().ok()?;
                     let src = slot_info(&mut r)?;
                     let dst = slot_info(&mut r)?;
-                    Action { kind, amount, amount_is_half: false, src, dst }
+                    Action { kind, amount, times: 1, amount_is_half: false, src, dst }
                 }
                 2 => {
                     let src = slot_info(&mut r)?;
                     let dst = slot_info(&mut r)?;
-                    Action { kind, amount: 0, amount_is_half: false, src, dst }
+                    Action { kind, amount: 0, times: 1, amount_is_half: false, src, dst }
                 }
                 3 => {
                     let amount = r.u8().ok()?;
                     let src = slot_info(&mut r)?;
                     r.u8().ok()?;
-                    Action { kind, amount, amount_is_half: false, src, dst: (0, 0) }
+                    Action { kind, amount, times: 1, amount_is_half: false, src, dst: (0, 0) }
                 }
                 4 | 5 => {
                     let amount = r.u8().ok()?;
                     let src = slot_info(&mut r)?;
-                    Action { kind, amount, amount_is_half: false, src, dst: (0, 0) }
+                    Action { kind, amount, times: 1, amount_is_half: false, src, dst: (0, 0) }
                 }
-                _ => return None, // crafting and the rest: not read yet
+                6 => {
+                    r.u8().ok()?;
+                    Action { kind, amount: 0, times: 1, amount_is_half: false, src: (0, 0), dst: (0, 0) }
+                }
+                12 | 14 => {
+                    let net = r.varu32().ok()?;
+                    let times = r.u8().ok()?;
+                    Action { kind, amount: net.min(255) as u8, times, amount_is_half: false, src: (0, 0), dst: (0, 0) }
+                }
+                _ => return None, // other crafts: not read yet
             };
             actions.push(a);
         }
